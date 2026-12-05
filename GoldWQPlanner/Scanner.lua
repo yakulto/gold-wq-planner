@@ -55,6 +55,7 @@ local MIN_INTERVAL = 60 -- seconds between event-triggered scans
 local LOCK_GRACE = 300
 
 local lastScan = 0 -- GetTime() of last scan
+local instanceSkipLogged = false -- "skipped: inside instance" logged for this stay
 
 -- Lighter scans: most of the ~118 Midnight maps (dungeons, delves, crypts)
 -- never have world quests. A full scan (login, manual, zone change, every
@@ -270,16 +271,21 @@ end
 Scanner.IsSpecialPOI = IsSpecialPOI
 
 -- Known quest IDs behind Midnight Special Assignments (warcraft.wiki.gg /
--- Wowhead, 12.1.7). Some have two IDs; both are checked. Keyed by the title
--- after "Special Assignment: ". Missing ones fall back to POI visibility.
+-- Wowhead, 12.1.7), keyed by the title after "Special Assignment: ".
+-- Only the primary IDs: Wowhead also lists same-named variants (e.g. 94866,
+-- an older level-80 "Emissary" version of Ours Once More!), and an alt that
+-- did such a variant long ago made the completion check wrongly report the
+-- Special Assignment as done (seen in-game). Real IDs are also learned at
+-- run time from the quest itself (LearnSAID). 91796 and 95918 are confirmed
+-- in-game. Missing ones fall back to POI visibility.
 local SA_QUEST_IDS = {
     ["Shade and Claw"] = { 92139 },
     ["Push Back the Light"] = { 93013 },
     ["Precision Excision"] = { 93438 },
-    ["Wraith Wrath"] = { 95918, 96307 },
-    ["Demand and Supply"] = { 95921, 96492 },
-    ["Face the Swarm"] = { 95922, 96029 },
-    ["Ours Once More!"] = { 91796, 94866 },
+    ["Wraith Wrath"] = { 95918 },
+    ["Demand and Supply"] = { 95921 },
+    ["Face the Swarm"] = { 95922 },
+    ["Ours Once More!"] = { 91796 },
 }
 Scanner.SA_QUEST_IDS = SA_QUEST_IDS
 
@@ -479,10 +485,17 @@ function Scanner.Scan(reason, manual)
     local inInstance, instanceType = false, nil
     if IsInInstance then inInstance, instanceType = IsInInstance() end
     if inInstance and instanceType ~= "none" then
-        Log("scan(%s) skipped: inside instance (%s)", tostring(reason), tostring(instanceType))
+        -- log once per stay, and count it as a scan for the throttle, so the
+        -- quest log doesn't trigger a skipped scan every minute in there
+        if not instanceSkipLogged then
+            Log("scan(%s) skipped: inside instance (%s); resumes outside", tostring(reason), tostring(instanceType))
+            instanceSkipLogged = true
+        end
+        lastScan = GetTime()
         if manual then ns.print("Can't scan inside an instance - it will scan when you're back in the open world.") end
         return
     end
+    instanceSkipLogged = false
     if reason ~= "retry" then retries = 0 end
     if reason ~= "empty" then emptyRetries = 0 end
 

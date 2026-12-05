@@ -297,7 +297,14 @@ do
     local ids = ns.Scanner.SAQuestIDs("Special Assignment: Agents of the Shield")
     check(ids and ids[1] == 61, "learned ID returned for that title")
     local known = ns.Scanner.SAQuestIDs("Special Assignment: Wraith Wrath")
-    check(known and #known == 2, "built-in IDs still returned")
+    check(known and #known == 1 and known[1] == 95918, "built-in primary ID still returned")
+    -- regression: the same-named level-80 variant (94866) is not used, so an
+    -- alt that did it long ago isn't reported as having done the SA
+    -- (an earlier section taught a test ID for this title too, so check
+    -- membership rather than the exact list)
+    local oom, has = ns.Scanner.SAQuestIDs("Special Assignment: Ours Once More!"), {}
+    for _, id in ipairs(oom or {}) do has[id] = true end
+    check(has[91796] and not has[94866], "Ours Once More! uses 91796, not the 94866 variant")
     world.onMap[MAP] = { 1, 2 }
     world.title[61], world.tag[61], world.money[61] = nil, nil, nil
 end
