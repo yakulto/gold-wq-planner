@@ -602,11 +602,13 @@ end
 -- Build
 ---------------------------------------------------------------------------
 
--- Grouping key for a quest's zone: the zone (top level, so sub-areas like
--- Slayer's Rise group with Voidstorm) set by the scanner; older records
--- fall back to their map until rescanned.
+-- Grouping key for a quest's zone: the zone NAME (top level, so sub-areas
+-- like Slayer's Rise group with Voidstorm) set by the scanner. Records
+-- saved before that fall back to their stored zone name too — falling back
+-- to the map number split one zone into two runs when only some records
+-- had been refreshed (seen in-game: The Coiled Isle twice).
 local function ZoneKeyOf(q)
-    return q.zoneKey or q.mapID or q.zone or 0
+    return q.zoneKey or q.zone or q.mapID or 0
 end
 Planner.ZoneKeyOf = ZoneKeyOf
 

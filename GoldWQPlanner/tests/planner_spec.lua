@@ -764,6 +764,24 @@ do
     eq(sub, "Slayer's Rise", "quest row keeps its sub-area name")
 end
 
+-- 14n2. regression: a refreshed record (zoneKey) and an older one (no
+--       zoneKey, different map number, same zone name) are one zone run
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    local sa = addQuest(db, -8927, { gold = 0, special = true, mapID = 2512, zone = "The Coiled Isle",
+                                     title = "Special Assignment: Wraith Wrath" })
+    sa.poi, sa.zoneKey = true, "The Coiled Isle"
+    addQuest(db, 97128, { gold = 983, mapID = 2437, zone = "The Coiled Isle",
+                          title = "Lair: Nymrissa Wavecaller" })   -- older record, no zoneKey
+    local plan = P.Build(db, NOW)
+    local coiled = 0
+    for _, b in ipairs(plan.steps[1].bundles) do
+        if b.zone == "The Coiled Isle" then coiled = coiled + 1 end
+    end
+    eq(coiled, 1, "The Coiled Isle is one run, not two")
+end
+
 -- 14o. the rest of an urgent quest's zone comes right after Step 0, with
 --      no second flight; that alt's other zones come after it
 do
