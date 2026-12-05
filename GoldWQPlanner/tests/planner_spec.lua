@@ -746,6 +746,41 @@ do
     eq(P.LaterCount(P.Build(db, NOW), "A-R"), 0, "no budget: nothing later")
 end
 
+-- 14n. sub-areas group with their zone (zoneKey), e.g. Slayer's Rise in
+--      Voidstorm: one bundle, one flight
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    local a = addQuest(db, 1, { gold = 100, mapID = 2405, zone = "Voidstorm" })
+    local b = addQuest(db, 2, { gold = 100, mapID = 2444, zone = "Voidstorm" })
+    a.zoneKey, b.zoneKey, b.subzone = "Voidstorm", "Voidstorm", "Slayer's Rise"
+    local plan = P.Build(db, NOW)
+    eq(#plan.steps[1].bundles, 1, "Slayer's Rise grouped into the Voidstorm run")
+    eq(plan.steps[1].bundles[1].minutes, 4 + 4 + 3, "one flight for the whole zone")
+    local sub
+    for _, q in ipairs(plan.steps[1].bundles[1].quests) do
+        if q.questID == 2 then sub = q.subzone end
+    end
+    eq(sub, "Slayer's Rise", "quest row keeps its sub-area name")
+end
+
+-- 14o. the rest of an urgent quest's zone comes right after Step 0, with
+--      no second flight; that alt's other zones come after it
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addQuest(db, 1, { gold = 100, hours = 2, mapID = 1, zone = "Zul'Aman" })    -- urgent
+    addQuest(db, 2, { gold = 100, hours = 48, mapID = 1, zone = "Zul'Aman" })   -- same zone
+    addQuest(db, 3, { gold = 900, hours = 48, mapID = 2, zone = "Rich Zone" })  -- pays more
+    local plan = P.Build(db, NOW)
+    local bs = plan.steps[1].bundles
+    eq(bs[1].zone, "Zul'Aman", "urgent quest's zone first in the regular step")
+    check(bs[1].followsUrgent, "flagged as following Step 0")
+    eq(bs[1].minutes, 4, "no flight counted: already there after Step 0")
+    eq(bs[2].zone, "Rich Zone", "other zones after it, even if they pay more")
+    check(not bs[2].followsUrgent, "other zone not flagged")
+end
+
 -- 14d. FormatMinutes
 eq(P.FormatMinutes(45), "45 min", "minutes under an hour")
 eq(P.FormatMinutes(1003), "16h 43m", "hours and minutes")

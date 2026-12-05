@@ -602,6 +602,14 @@ end
 -- Build
 ---------------------------------------------------------------------------
 
+-- Grouping key for a quest's zone: the zone (top level, so sub-areas like
+-- Slayer's Rise group with Voidstorm) set by the scanner; older records
+-- fall back to their map until rescanned.
+local function ZoneKeyOf(q)
+    return q.zoneKey or q.mapID or q.zone or 0
+end
+Planner.ZoneKeyOf = ZoneKeyOf
+
 local function Better(a, b, loggedIn)
     if a.tier ~= b.tier then return a.tier > b.tier end
     -- max-level alts always come before low-level ones (user priority),
@@ -651,7 +659,7 @@ function Planner.Build(db, now)
         for _, c in ipairs(cands) do
             if not IsDone(alt.char, c.id) then
                 local q = c.q
-                local zk = q.mapID or q.zone or 0
+                local zk = ZoneKeyOf(q)
                 local urgent = (q.expiresAt - now) <= urgentSecs
                 local urgentRun = urgent and not q.special
                 local bk = tostring(zk) .. (urgentRun and "|u" or "|n")
@@ -691,6 +699,7 @@ function Planner.Build(db, now)
                     urgent = urgent,
                     mapID = q.wpMapID or q.mapID,
                     x = q.x, y = q.y,
+                    subzone = q.subzone,
                 }
                 b.gold = b.gold + q.gold
                 if urgent then
@@ -724,7 +733,7 @@ function Planner.Build(db, now)
             local doneHere = 0
             for id in pairs(b.alt.char.completed or {}) do
                 local dq = db.quests and db.quests[id]
-                if dq and not dq.special and (dq.mapID or dq.zone or 0) == b.zoneKey then
+                if dq and not dq.special and ZoneKeyOf(dq) == b.zoneKey then
                     doneHere = doneHere + 1
                 end
             end
@@ -768,12 +777,16 @@ function Planner.Build(db, now)
             if i == 1 then q.minutes = q.minutes - (q.gapMins or 0) end
             b.questMinutes = (b.questMinutes or 0) + q.minutes
         end
-        b.minutes = (b.questMinutes or 0) + travel
+        -- the rest of a zone where this alt has a Step 0 quest: do it right
+        -- after Step 0, while already there (no second flight)
+        b.followsUrgent = (not b.urgentRun)
+            and (urgentInZone[b.alt.key .. "|" .. tostring(b.zoneKey)] or 0) > 0 or nil
+        b.minutes = (b.questMinutes or 0) + (b.followsUrgent and 0 or travel)
         b.urgent = b.urgentGold > 0
-        -- tiers: 2 = urgent run (Step 0); 1 = Special Assignment run (weekly
-        -- cache with crests/gear, worth more than its direct gold shows);
-        -- 0 = everything else
-        b.tier = b.urgentRun and 2 or (b.special and 1) or 0
+        -- tiers: 3 = urgent run (Step 0); 2 = rest of an urgent quest's zone;
+        -- 1 = Special Assignment run (weekly cache with crests/gear, worth
+        -- more than its direct gold shows); 0 = everything else
+        b.tier = b.urgentRun and 3 or (b.followsUrgent and 2) or (b.special and 1) or 0
         b.isMax = IsMax(b.alt.char)
         local tierGold = b.gold
         if b.tier == 1 then tierGold = b.urgentGold + (b.specialGold or 0) end
@@ -854,6 +867,7 @@ function Planner.Build(db, now)
             urgent = b.urgent,
             special = b.special,
             unlockExtra = b.unlockExtra,
+            followsUrgent = b.followsUrgent,
             later = later,
             overBudget = later and b.urgent or false,
             quests = b.quests,

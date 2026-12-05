@@ -568,7 +568,8 @@ local function BuildUrgentQuests(urgentSteps)
                 local e = byId[q.questID]
                 if not e then
                     e = {
-                        questID = q.questID, title = q.title, zone = b.zone, gold = q.gold,
+                        questID = q.questID, title = q.title, zone = b.zone, subzone = q.subzone,
+                        gold = q.gold,
                         expiresAt = q.expiresAt, special = q.special, mapID = q.mapID,
                         x = q.x, y = q.y, unlockNeed = q.unlockNeed, alts = {}, total = 0,
                     }
@@ -675,8 +676,9 @@ local function UpdatePlanRow(r, d)
         r.c1:ClearAllPoints()
         r.c1:SetPoint("LEFT", r, "LEFT", 32, 0)
         r.c1:SetWidth(202)
+        -- the sub-area is more useful than the zone here (Slayer's Rise)
         r.c1:SetText(d.label .. "  " .. DisplayTitle(uq) .. "  |cffaaaaaa" .. DOT .. "  " ..
-            tostring(uq.zone or "") .. "|r")
+            tostring(uq.subzone or uq.zone or "") .. "|r")
         if k == 1 then
             r.c2:SetText(ClassColored(uq.alts[1].class, uq.alts[1].charName or "?"))
         else
@@ -776,6 +778,8 @@ local function UpdatePlanRow(r, d)
             label = label .. "  |cffff5050(will expire - over budget)|r"
         elseif b.later then
             label = label .. "  (later)"
+        elseif b.followsUrgent then
+            label = label .. "  |cff88ccff(already here after Step 0)|r"
         elseif b.urgent and not step.urgent then
             label = label .. "  |cffff5050(urgent)|r"
         end
@@ -800,6 +804,9 @@ local function UpdatePlanRow(r, d)
         local title = DisplayTitle(q)
         if q.unlockNeed then
             title = title .. string.format("  |cffff9933+%d to unlock|r", q.unlockNeed)
+        end
+        if q.subzone then
+            title = title .. "  |cffaaaaaa" .. DOT .. " " .. q.subzone .. "|r"
         end
         local own = step.charKey == ns.charKey
         local lead = "        "
@@ -1094,7 +1101,8 @@ local function UpdateQuestRow(r, d)
     -- when the addon first recorded this quest (any alt's scan)
     r.c7:SetText(q.firstSeen and ns.FormatAge(q.firstSeen) or "\226\128\148")
     r.c1:SetText(q.title and DisplayTitle(q) or ("Quest " .. d.id))
-    r.c2:SetText(q.zone or "")
+    -- the specific area (Slayer's Rise) is more useful than its zone here
+    r.c2:SetText(q.subzone or q.zone or "")
     r.c3:SetText(ns.Planner.RewardText(q))
     r.c4:SetText(ns.FormatTimeLeft(q.expiresAt - now))
     local t = ns.db and ns.db.timing and ns.db.timing.quests and ns.db.timing.quests[d.id]

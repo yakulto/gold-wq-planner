@@ -82,6 +82,43 @@ local function MapOrigin(mapID)
 end
 Scanner.MapOrigin = MapOrigin
 
+-- The zone a map belongs to: walk up until the parent is the continent (or
+-- the chain ends), e.g. Slayer's Rise / Val / Naigtal -> Voidstorm.
+-- Returns topMapID, topName. Without map data, the map itself.
+local topCache = {}
+local function TopZone(mapID)
+    if not mapID then return nil, nil end
+    if topCache[mapID] then return topCache[mapID][1], topCache[mapID][2] end
+    local id, name = mapID, api.GetMapName(mapID)
+    if C_Map and C_Map.GetMapInfo then
+        for _ = 1, 12 do
+            local info = C_Map.GetMapInfo(id)
+            if not info then break end
+            name = info.name or name
+            local p = info.parentMapID
+            if not p or p == 0 or p == CONTINENT_MAP then break end
+            local pinfo = C_Map.GetMapInfo(p)
+            if not pinfo or pinfo.mapType == CONTINENT_TYPE then break end
+            id = p
+        end
+    end
+    topCache[mapID] = { id, name }
+    return id, name
+end
+Scanner.TopZone = TopZone
+
+-- Stores zone fields on a quest record: q.zone = the zone (top level),
+-- q.subzone = the sub-area name when different, q.zoneKey = grouping key.
+-- The key is the zone NAME, so duplicate maps of one zone (e.g. the
+-- flight-style "Voidstorm" map) group together.
+local function SetZone(q, mapID)
+    local _, topName = TopZone(mapID)
+    local own = api.GetMapName(mapID)
+    q.zone = topName or own or q.zone
+    q.subzone = (own and topName and own ~= topName) and own or nil
+    q.zoneKey = q.zone or mapID
+end
+
 local function BuildMapSet()
     local set, list = {}, {}
     local function add(id)
@@ -165,7 +202,7 @@ local function ProcessEntry(entry, now, mapID)
         q.mapID = api.GetQuestZoneID(id) or entry.mapID or mapID
         q.wpMapID = mapID -- x/y are relative to the map we queried
         q.x, q.y = entry.x, entry.y
-        q.zone = api.GetMapName(q.mapID) or q.zone
+        SetZone(q, q.mapID)
         q.gold = money or q.gold or 0
         q.expiresAt = now + secs
         q.fallbackExpiry = fallback or nil
@@ -324,7 +361,7 @@ local function ScanSpecialPOIs(mapList, now)
                         q.title = info.name or q.title or ("Special Assignment " .. poiID)
                         q.mapID, q.wpMapID = mapID, mapID
                         q.x, q.y = POIPosition(info)
-                        q.zone = api.GetMapName(mapID) or q.zone
+                        SetZone(q, mapID)
                         q.gold = q.gold or 0
                         local left, src = SATimeLeft(info, poiID)
                         q.expiresAt = now + left

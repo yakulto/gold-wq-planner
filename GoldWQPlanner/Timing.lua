@@ -27,9 +27,11 @@ local loginAt = nil     -- GetTime() of entering the world after a login,
                         -- until the first quest starts
 local lastCredit = nil  -- GetTime() of the last time slice handed out
 
+-- The quest's zone (top level: Slayer's Rise counts as Voidstorm), so moving
+-- between sub-areas of one zone isn't timed as zone-to-zone travel.
 local function ZoneOf(id)
     local q = ns.db and ns.db.quests and ns.db.quests[id]
-    return q and (q.mapID or q.zone) or nil
+    return q and (q.zoneKey or q.mapID or q.zone) or nil
 end
 
 -- Hand the time since the last call to the running quests, split evenly.

@@ -241,6 +241,24 @@ do
     world.onMap[MAP] = { 1, 2 }
 end
 
+-- 7h. TopZone: sub-areas resolve to their zone (Slayer's Rise -> Voidstorm)
+do
+    local maps = {
+        [12444] = { name = "Slayer's Rise", parentMapID = 12405, mapType = 5 },
+        [12405] = { name = "Voidstorm", parentMapID = 2537, mapType = 3 },
+        [2537] = { name = "Quel'Thalas", parentMapID = 13, mapType = 2 },
+        [12479] = { name = "Voidstorm", parentMapID = 0, mapType = 3 }, -- orphan copy
+    }
+    C_Map = { GetMapInfo = function(id) return maps[id] end }
+    local id, name = ns.Scanner.TopZone(12444)
+    check(id == 12405 and name == "Voidstorm", "Slayer's Rise -> Voidstorm")
+    id, name = ns.Scanner.TopZone(12405)
+    check(id == 12405 and name == "Voidstorm", "a zone resolves to itself")
+    id, name = ns.Scanner.TopZone(12479)
+    check(name == "Voidstorm", "orphan copy keeps its zone name (grouped by name)")
+    C_Map = nil
+end
+
 -- 7e. parsing the map tooltip's widget texts (as seen in 12.1.7)
 local PD, PU = ns.Scanner.ParseDuration, ns.Scanner.ParseUnlockNeed
 check(PD("Time Left: 6 |4Day:Days; 19 |4Hour:Hours;") == 6 * 86400 + 19 * 3600, "parse days+hours")
