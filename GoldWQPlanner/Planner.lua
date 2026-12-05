@@ -149,6 +149,72 @@ function Planner.RecordProgress(db, now, nextResetAt, copper)
     p.quests = (p.quests or 0) + 1
 end
 
+-- Alts in the order the plan visits them: Step 0 first, then the regular
+-- steps; an alt in both is merged at its first position. Only work within
+-- the daily budget counts (bundles marked later are left out).
+-- Each entry: { charKey, charName, class, level, gold, minutes, quests,
+--               urgent (has Step 0 work), stepIndex (regular step number or nil) }
+function Planner.LoginOrder(plan)
+    local order, byKey = {}, {}
+    local function add(step, isUrgent, stepIndex)
+        local gold, quests = 0, 0
+        for _, b in ipairs(step.bundles or {}) do
+            if not b.later then
+                gold = gold + (b.gold or 0)
+                quests = quests + #(b.quests or {})
+            end
+        end
+        if quests == 0 then return end
+        local e = byKey[step.charKey]
+        if not e then
+            e = { charKey = step.charKey, charName = step.charName, class = step.class,
+                  level = step.level, gold = 0, minutes = 0, quests = 0 }
+            byKey[step.charKey] = e
+            order[#order + 1] = e
+        end
+        e.gold = e.gold + gold
+        e.minutes = e.minutes + (step.minutes or 0)
+        e.quests = e.quests + quests
+        if isUrgent then e.urgent = true end
+        if stepIndex and not e.stepIndex then e.stepIndex = stepIndex end
+    end
+    for _, step in ipairs((plan and plan.urgent and plan.urgent.steps) or {}) do add(step, true) end
+    for i, step in ipairs((plan and plan.steps) or {}) do add(step, false, i) end
+    return order
+end
+
+-- For "who do I log in next": returns current (this character's entry, or
+-- nil when it has nothing left) and next (the first other alt in plan order).
+function Planner.NextLogin(plan, charKey)
+    local current, nextAlt
+    for _, e in ipairs(Planner.LoginOrder(plan)) do
+        if e.charKey == charKey then
+            current = current or e
+        elseif not nextAlt then
+            nextAlt = e
+        end
+    end
+    return current, nextAlt
+end
+
+-- Quests this character has only in bundles past the daily budget ("later").
+-- NextLogin leaves those out, so "nothing left" must check this first.
+function Planner.LaterCount(plan, charKey)
+    local n = 0
+    local function scan(steps)
+        for _, step in ipairs(steps or {}) do
+            if step.charKey == charKey then
+                for _, b in ipairs(step.bundles or {}) do
+                    if b.later then n = n + #(b.quests or {}) end
+                end
+            end
+        end
+    end
+    scan(plan and plan.urgent and plan.urgent.steps)
+    scan(plan and plan.steps)
+    return n
+end
+
 -- This alt's Step 0 quests for the login reminder, soonest first:
 -- { {title, zone, gold, special, expiresAt}, ... }
 function Planner.UrgentFor(plan, charKey)

@@ -83,6 +83,8 @@ local function OnEnter(self)
                 ns.Planner.FormatMinutes(s.minutes), 1, 1, 1, 1, 0.82, 0)
         end
         tt:AddLine(" ")
+        local nl = ns.NextLoginText and ns.NextLoginText(plan)
+        if nl then tt:AddLine(nl, 1, 1, 1) end
         local reset = ns.ResetText and ns.ResetText()
         if reset then tt:AddLine(reset, 0.6, 0.8, 1) end
         tt:AddLine("Click to open the planner.", 0.7, 0.7, 0.7)

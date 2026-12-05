@@ -51,6 +51,10 @@ An alt shows "No WQs seen (tick to add)" on the Alts tab until a scan on it sees
 
 At the top right of the window, **Scan now** rescans (same as `/gwq scan`), and the **padlock** locks the window: while locked, Esc and other panels don't close it, it can't be dragged, and it reopens after `/reload` or login if it was open. Click the padlock again to unlock.
 
+**Display modes**: the **Full / Mini / Micro** buttons next to Scan now switch between the full window, a compact 320x320 window (this character's remaining quests in route order, click for a waypoint, Shift-click to set a time) and a one-line bar (`WQ 5 left · 4,045g · Next: Pandoh`, red `!` when this character has Step 0 work; hover for the next quests; left-click shows the Mini window, right-click the Full window, for a quick look — the bar stays and you stay in Micro mode). `/gwq` opens or closes the current mode. Each mode remembers its own position; the padlock applies to all (the Micro bar is never closed by Esc and reopens after `/reload` even when unlocked).
+
+**Next login**: the Plan tab, tooltips and a login chat message say which alt to log in next (the first other alt in plan order); when the current character has nothing left, the login message names it.
+
 The window has four tabs: **Plan**, **Quests**, **Alts** and **Options**. Clicking a quest row on the Plan tab sets a map waypoint, if the row belongs to the character you are logged in on. The addon is also listed in the Blizzard AddOns settings and registers a LibDataBroker launcher when LibDataBroker is present. With ElvUI loaded, a "Gold WQ" DataText shows the gold still available to the current character.
 
 ## How the plan is computed

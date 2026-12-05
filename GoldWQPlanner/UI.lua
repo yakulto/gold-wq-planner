@@ -420,6 +420,65 @@ local function QuestWord(n)
     return n .. (n == 1 and " quest" or " quests")
 end
 
+---------------------------------------------------------------------------
+-- Next login: who to switch to once this character is done
+---------------------------------------------------------------------------
+-- "Step 2 · 7 quests · 4,045g" ("urgent" instead of the step when the alt has Step 0 work)
+local function LoginDetail(e)
+    local parts = {}
+    if e.urgent then
+        parts[#parts + 1] = "urgent"
+    elseif e.stepIndex then
+        parts[#parts + 1] = "Step " .. e.stepIndex
+    end
+    parts[#parts + 1] = QuestWord(e.quests or 0)
+    parts[#parts + 1] = ns.Planner.GoldText(e.gold or 0)
+    return table.concat(parts, " " .. DOT .. " ")
+end
+
+-- "<class-coloured name> (Step 2 · 7 quests · 4,045g)"
+local function LoginTarget(e)
+    return ClassColored(e.class, e.charName or "?") .. " (" .. LoginDetail(e) .. ")"
+end
+
+-- One line for tooltips (nil when there is no plan to look at).
+function ns.NextLoginText(plan)
+    if not (plan and ns.Planner and ns.Planner.NextLogin) then return nil end
+    local cur, nxt = ns.Planner.NextLogin(plan, ns.charKey)
+    if nxt then return "Next login: " .. LoginTarget(nxt) end
+    if cur then return "No other alts have work." end
+    return "All alts done for now."
+end
+
+-- Plan tab version: also says to finish this character first.
+local function PlanLoginText(plan)
+    local cur, nxt = ns.Planner.NextLogin(plan, ns.charKey)
+    if cur and nxt then
+        return string.format("Finish here first (%s), then log in %s", QuestWord(cur.quests or 0), LoginTarget(nxt))
+    elseif cur then
+        return string.format("Finish here first (%s). No other alts have work.", QuestWord(cur.quests or 0))
+    elseif nxt then
+        return "Next login: " .. LoginTarget(nxt)
+    end
+    return "All alts done for now."
+end
+
+-- Shared with Modes.lua (Mini / Micro frames).
+ns.UIH = {
+    skin = skin,
+    ClassColored = ClassColored,
+    SetColor = SetColor,
+    NewList = NewList,
+    ROW_H = ROW_H,
+    DisplayTitle = DisplayTitle,
+    SetWaypoint = SetWaypoint,
+    AskMinutes = AskMinutes,
+    TimeHint = TimeHint,
+    QuestWord = QuestWord,
+    LoginTarget = LoginTarget,
+    COLOR_WHITE = COLOR_WHITE, COLOR_GREY = COLOR_GREY, COLOR_RED = COLOR_RED, COLOR_GOLD = COLOR_GOLD,
+}
+
 local URGENT_KEY = "__urgent" -- collapse key of the Step 0 section
 
 -- "scanned 2d ago" (orange) when an alt's data is older than a day: its
@@ -803,6 +862,14 @@ local function BuildPlanPanel(parent)
     p.totals:SetPoint("TOPLEFT", p, "TOPLEFT", 4, -24)
     p.totals:SetJustifyH("LEFT")
 
+    -- "Next login" line under the totals
+    p.nextLogin = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    p.nextLogin:SetPoint("TOPLEFT", p, "TOPLEFT", 4, -38)
+    p.nextLogin:SetPoint("TOPRIGHT", p, "TOPRIGHT", -4, -38)
+    p.nextLogin:SetJustifyH("LEFT")
+    p.nextLogin:SetWordWrap(false)
+    p.nextLogin:SetHeight(12)
+
     local function smallButton(text, x, onClick)
         local b = skin("button", CreateFrame("Button", nil, p, "UIPanelButtonTemplate"))
         b:SetSize(86, 18)
@@ -916,9 +983,11 @@ local function BuildPlanPanel(parent)
                 QuestWord(pq) .. "|r"
         end
         self.totals:SetText(line)
+        self.nextLogin:SetText(PlanLoginText(plan))
 
-        -- Layout (offsets below the panel top): heading -2, totals -24, tips from -40
-        local y = -40
+        -- Layout (offsets below the panel top): heading -2, totals -24,
+        -- next login -38 (12 high), tips from -54
+        local y = -54
         local tips = {}
         for i = 1, math.min(MAX_TIPS, #(plan.advice or {})) do
             tips[#tips + 1] = BULLET .. " " .. tostring(plan.advice[i])
@@ -988,10 +1057,42 @@ end
 ---------------------------------------------------------------------------
 -- Quests tab
 ---------------------------------------------------------------------------
+-- The Quests tab has its own row pool, so its rows can use a 7-column
+-- layout (adds "Discovered") without affecting the Plan tab's rows.
+-- { x, width, justify } for c1..c7; header labels below use the same table.
+local QUEST_COLS = {
+    { 4, 196, "LEFT" },    -- Quest
+    { 204, 98, "LEFT" },   -- Zone
+    { 304, 76, "RIGHT" },  -- Reward
+    { 384, 62, "RIGHT" },  -- Time left
+    { 450, 56, "RIGHT" },  -- Avg time
+    { 510, 40, "RIGHT" },  -- Done
+    { 556, 80, "RIGHT" },  -- Discovered
+}
+
+local function LayoutQuestRow(r)
+    if not r.c7 then
+        r.c7 = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        r.c7:SetWordWrap(false)
+    end
+    for i, col in ipairs(QUEST_COLS) do
+        local f = r["c" .. i]
+        f:ClearAllPoints()
+        f:SetPoint("LEFT", r, "LEFT", col[1], 0)
+        f:SetWidth(col[2])
+        f:SetJustifyH(col[3])
+    end
+    r.c7:SetText("")
+    SetColor(r.c7, COLOR_GREY)
+end
+
 local function UpdateQuestRow(r, d)
     ResetColumnRow(r)
+    LayoutQuestRow(r)
     local now = ns.now()
     local q = d.q
+    -- when the addon first recorded this quest (any alt's scan)
+    r.c7:SetText(q.firstSeen and ns.FormatAge(q.firstSeen) or "\226\128\148")
     r.c1:SetText(q.title and DisplayTitle(q) or ("Quest " .. d.id))
     r.c2:SetText(q.zone or "")
     r.c3:SetText(ns.Planner.RewardText(q))
@@ -1017,14 +1118,10 @@ end
 
 local function BuildQuestsPanel(parent)
     local p = CreateFrame("Frame", nil, parent)
-    local hdr = CreateHeaderRow(p, {
-        { 4, 230, "LEFT", "Quest" },
-        { 238, 110, "LEFT", "Zone" },
-        { 352, 84, "RIGHT", "Reward" },
-        { 442, 70, "RIGHT", "Time left" },
-        { 518, 66, "RIGHT", "Avg time" },
-        { 588, 50, "RIGHT", "Done" },
-    })
+    local labels = { "Quest", "Zone", "Reward", "Time left", "Avg time", "Done", "Discovered" }
+    local cols = {}
+    for i, c in ipairs(QUEST_COLS) do cols[i] = { c[1], c[2], c[3], labels[i] } end
+    local hdr = CreateHeaderRow(p, cols)
     hdr:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -2)
     hdr:SetPoint("TOPRIGHT", p, "TOPRIGHT", -26, -2)
 
@@ -1365,6 +1462,69 @@ local function ApplyLock()
     if frame and frame.lockButton then
         frame.lockButton:SetNormalTexture(locked and ICON_LOCKED or ICON_UNLOCKED)
     end
+    if ns.Modes and ns.Modes.ApplyLock then ns.Modes.ApplyLock() end
+end
+
+local function ToggleLock()
+    ns.db.ui.locked = not ns.db.ui.locked or nil
+    ApplyLock()
+    ns.print(ns.db.ui.locked and "Window locked: stays open and in place, reopens after /reload."
+        or "Window unlocked.")
+end
+
+---------------------------------------------------------------------------
+-- Display mode: "full" | "mini" | "micro" (ns.db.ui.mode)
+---------------------------------------------------------------------------
+local MODE_LABELS = { { "full", "Full", "Full window" }, { "mini", "Mini", "Mini window" },
+                      { "micro", "Micro", "One-line bar" } }
+local modeToggles = {}
+
+function UI.GetMode()
+    local m = ns.db and ns.db.ui and ns.db.ui.mode
+    if m == "mini" or m == "micro" then return m end
+    return "full"
+end
+
+local function UpdateModeToggles()
+    local cur = UI.GetMode()
+    for _, t in ipairs(modeToggles) do
+        for _, b in ipairs(t.buttons) do
+            if b.mode == cur then b:LockHighlight() else b:UnlockHighlight() end
+            b.underline:SetShown(b.mode == cur)
+        end
+    end
+end
+
+-- Three compact buttons (Full / Mini / Micro); 124 x 18. Anchor the result.
+local MODE_BTN_W, MODE_BTN_GAP = 40, 2
+local function CreateModeToggle(parent)
+    local t = CreateFrame("Frame", nil, parent)
+    t:SetSize(#MODE_LABELS * MODE_BTN_W + (#MODE_LABELS - 1) * MODE_BTN_GAP, 18)
+    t.buttons = {}
+    for i, def in ipairs(MODE_LABELS) do
+        local b = skin("button", CreateFrame("Button", nil, t, "UIPanelButtonTemplate"))
+        b:SetSize(MODE_BTN_W, 18)
+        b:SetPoint("LEFT", t, "LEFT", (i - 1) * (MODE_BTN_W + MODE_BTN_GAP), 0)
+        b:SetText(def[2])
+        b.mode = def[1]
+        b.underline = b:CreateTexture(nil, "OVERLAY")
+        b.underline:SetColorTexture(1, 0.82, 0, 1)
+        b.underline:SetHeight(2)
+        b.underline:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 4, 2)
+        b.underline:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -4, 2)
+        b.underline:Hide()
+        b:SetScript("OnClick", function() UI.SetMode(def[1]) end)
+        b:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:SetText(def[3], 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        t.buttons[i] = b
+    end
+    modeToggles[#modeToggles + 1] = t
+    UpdateModeToggles()
+    return t
 end
 
 local function CreateMainFrame()
@@ -1427,12 +1587,7 @@ local function CreateMainFrame()
     lock:SetSize(24, 24)
     lock:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, -29)
     lock:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-    lock:SetScript("OnClick", function()
-        ns.db.ui.locked = not ns.db.ui.locked or nil
-        ApplyLock()
-        ns.print(ns.db.ui.locked and "Window locked: stays open and in place, reopens after /reload."
-            or "Window unlocked.")
-    end)
+    lock:SetScript("OnClick", ToggleLock)
     lock:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine(ns.db.ui.locked and "Locked" or "Unlocked")
@@ -1464,6 +1619,10 @@ local function CreateMainFrame()
     end)
     scan:SetScript("OnLeave", function() GameTooltip:Hide() end)
     ApplyLock()
+
+    -- display mode toggle, left of "Scan now" (x 458..582; tabs end at 390)
+    local modes = CreateModeToggle(frame)
+    modes:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -138, -32)
 
     -- tabs
     for i, name in ipairs(TAB_NAMES) do
@@ -1513,9 +1672,75 @@ function UI.Toggle()
         return
     end
     if not ns.db then return end
+    local mode = UI.GetMode()
+    if mode ~= "full" and ns.Modes then
+        if frame and frame:IsShown() then frame:Hide() end
+        ns.Modes.Toggle(mode)
+        return
+    end
     CreateMainFrame()
-    if frame:IsShown() then frame:Hide() else frame:Show() end
+    if frame:IsShown() then
+        frame:Hide()
+    else
+        if ns.Modes then ns.Modes.HideAll() end
+        frame:Show()
+    end
 end
+
+function UI.HideFull()
+    if frame and frame:IsShown() then frame:Hide() end
+end
+
+-- Switch the display mode: hides the current frame, shows the new one.
+function UI.SetMode(mode)
+    if not (ns.db and ns.db.ui and ns.Modes) then return end
+    if mode ~= "full" and mode ~= "mini" and mode ~= "micro" then return end
+    if InCombatLockdown() then
+        ns.print("Can't switch the display mode during combat.")
+        return
+    end
+    ns.db.ui.mode = mode
+    if mode ~= "full" then UI.HideFull() end
+    ns.Modes.HideAll(mode)
+    if mode == "full" then
+        CreateMainFrame()
+        frame:Show()
+    else
+        ns.Modes.Show(mode)
+    end
+    UpdateModeToggles()
+end
+
+-- Open Full or Mini for a quick look without changing the mode (used by the
+-- Micro bar's clicks): the Micro bar stays shown, and ui.mode stays "micro".
+function UI.Peek(mode)
+    if not (ns.db and ns.Modes) then return end
+    if InCombatLockdown() then
+        ns.print("The window is unavailable during combat.")
+        return
+    end
+    if mode == "full" then
+        if ns.Modes.IsShown("mini") then ns.Modes.HideAll("micro") end
+        CreateMainFrame()
+        frame:Show()
+    elseif mode == "mini" then
+        UI.HideFull()
+        ns.Modes.Show("mini")
+    end
+end
+
+-- After /gwq reset wiped the saved data: back to Full, unlocked, toggles
+-- and lock icons matching the fresh settings.
+function UI.ResetState()
+    if ns.Modes then ns.Modes.HideAll() end
+    UpdateModeToggles()
+    ApplyLock()
+end
+
+ns.UIH.ToggleLock = ToggleLock
+ns.UIH.CreateModeToggle = CreateModeToggle
+ns.UIH.ICON_LOCKED = ICON_LOCKED
+ns.UIH.ICON_UNLOCKED = ICON_UNLOCKED
 
 ns:RegisterCallback("DATA_UPDATED", UI.Refresh)
 
@@ -1571,6 +1796,8 @@ local function SetupLDB()
                 tt:AddDoubleLine(s.charName, ns.Planner.GoldText(s.gold) .. "  " ..
                     MinText(s.minutes))
             end
+            local nl = ns.NextLoginText(plan)
+            if nl then tt:AddLine(nl, 1, 1, 1) end
             local reset = ns.ResetText()
             if reset then tt:AddLine(reset, 0.6, 0.8, 1) end
             tt:AddLine("Click to open.", 0.7, 0.7, 0.7)
@@ -1581,11 +1808,26 @@ end
 ns:RegisterCallback("LOGIN", function()
     pcall(SetupSettingsPanel)
     pcall(SetupLDB)
-    -- a locked window that was open at logout / reload opens again
+    -- a window that was open at logout / reload opens again: Full and Mini
+    -- only when locked, the Micro bar (a HUD) regardless of the lock
     local u = ns.db and ns.db.ui
-    if u and u.locked and u.open and not InCombatLockdown() then
-        CreateMainFrame()
-        frame:Show()
+    -- the Micro bar has its own flag (a quick look at Full/Mini doesn't
+    -- change it)
+    if u and u.microOpen and UI.GetMode() == "micro" and ns.Modes then
+        ns.Modes.Show("micro")
+    end
+    if u and u.open then
+        local mode = UI.GetMode()
+        if mode == "micro" then
+            -- handled above
+        elseif u.locked and not InCombatLockdown() then
+            if mode == "mini" and ns.Modes then
+                ns.Modes.Show("mini")
+            elseif mode == "full" then
+                CreateMainFrame()
+                frame:Show()
+            end
+        end
     end
 end)
 
@@ -1595,6 +1837,14 @@ local logout = CreateFrame("Frame")
 logout:RegisterEvent("PLAYER_LOGOUT")
 logout:SetScript("OnEvent", function()
     if ns.db and ns.db.ui then
-        ns.db.ui.open = (frame and frame:IsShown()) and true or nil
+        local mode = UI.GetMode()
+        local shown
+        if mode == "full" then
+            shown = frame and frame:IsShown()
+        elseif mode == "mini" then
+            shown = ns.Modes and ns.Modes.IsShown("mini")
+        end
+        ns.db.ui.open = shown and true or nil
+        ns.db.ui.microOpen = (ns.Modes and ns.Modes.IsShown("micro")) and true or nil
     end
 end)

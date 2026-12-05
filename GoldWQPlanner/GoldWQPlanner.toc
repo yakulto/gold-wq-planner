@@ -16,4 +16,5 @@ Scanner.lua
 Planner.lua
 Timing.lua
 UI.lua
+Modes.lua
 ElvUI.lua

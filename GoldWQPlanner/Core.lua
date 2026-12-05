@@ -355,8 +355,19 @@ local ALERT_DELAY = 20
 local function LoginAlert()
     if not (ns.db and ns.charKey and ns.Planner) then return end
     if not ns.Planner.GetSettings(ns.db).loginAlert then return end
-    local list = ns.Planner.UrgentFor(ns.GetPlan(), ns.charKey)
-    if #list == 0 then return end
+    local plan = ns.GetPlan()
+    local list = ns.Planner.UrgentFor(plan, ns.charKey)
+    if #list == 0 then
+        -- nothing urgent: if this character is done, say who to log in next
+        local cur, nxt = ns.Planner.NextLogin(plan, ns.charKey)
+        -- quests only past the daily budget still count as "left"
+        if not cur and nxt and ns.Planner.LaterCount(plan, ns.charKey) == 0 then
+            ns.print(string.format("nothing left on this character \226\128\148 next login: %s (%d %s, %s).",
+                tostring(nxt.charName), nxt.quests or 0, (nxt.quests or 0) == 1 and "quest" or "quests",
+                ns.Planner.GoldText(nxt.gold or 0)))
+        end
+        return
+    end
     local now = ns.now()
     ns.print(string.format("%d urgent gold %s for this character (Step 0):",
         #list, #list == 1 and "quest" or "quests"))
@@ -406,6 +417,8 @@ StaticPopupDialogs["GOLDWQPLANNER_RESET"] = {
         wipe(ns.db)
         ns.InitDB()
         ns.RegisterCurrentChar()
+        -- mode, lock and toggles back to the fresh defaults
+        if ns.UI and ns.UI.ResetState then pcall(ns.UI.ResetState) end
         ns:Fire("DATA_UPDATED")
         if ns.Scanner then ns.Scanner.Scan("reset", true) end
     end,
@@ -433,6 +446,10 @@ function GoldWQPlanner_OnAddonCompartmentEnter(_, button)
             GameTooltip:AddLine(string.format("%d gold quests left on this character: %s",
                 n, ns.Planner.GoldText(gold)), 1, 1, 1)
         end
+    end
+    if ns.NextLoginText and ns.db and ns.Planner then
+        local ok, line = pcall(function() return ns.NextLoginText(ns.GetPlan()) end)
+        if ok and line then GameTooltip:AddLine(line, 1, 1, 1) end
     end
     local reset = ns.ResetText()
     if reset then GameTooltip:AddLine(reset, 0.6, 0.8, 1) end

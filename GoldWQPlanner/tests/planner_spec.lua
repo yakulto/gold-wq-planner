@@ -693,6 +693,59 @@ do
     eq(P.Build(db, NOW).steps[1].minutes, 4 + 3 + 2, "measured off -> settings")
 end
 
+-- 14l. login order and "next login"
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addChar(db, "B-R", { level = 90 })
+    addChar(db, "C-R", { level = 90 })
+    -- urgent quest only B and C still need; a normal quest everyone needs
+    addQuest(db, 1, { gold = 100, hours = 2, mapID = 1, zone = "Z1" })
+    addQuest(db, 2, { gold = 500, hours = 48, mapID = 2, zone = "Z2" })
+    db.chars["A-R"].completed[1] = NOW + 2 * H
+    local plan = P.Build(db, NOW)
+    local order = P.LoginOrder(plan)
+    eq(#order, 3, "three alts in login order")
+    check(order[1].urgent and order[2].urgent, "Step 0 alts come first")
+    eq(order[3].charKey, "A-R", "alt without urgent work comes after")
+    local b = order[1].charKey == "B-R" and order[1] or order[2]
+    eq(b.quests, 2, "B: urgent + normal quest merged into one entry")
+    eq(b.gold, 600 * G, "B: gold merged")
+
+    local cur, nxt = P.NextLogin(plan, "A-R")
+    eq(cur and cur.charKey, "A-R", "current alt found")
+    check(nxt and nxt.charKey ~= "A-R", "next login is another alt")
+    eq(nxt.charKey, order[1].charKey, "next login = first other alt in order")
+
+    -- current alt has nothing left: current is nil, next still given
+    db.chars["A-R"].completed[2] = NOW + 48 * H
+    cur, nxt = P.NextLogin(P.Build(db, NOW), "A-R")
+    check(cur == nil, "finished alt: no current entry")
+    check(nxt ~= nil, "finished alt: still a next login")
+
+    -- nobody left: no next
+    for _, k in ipairs({ "B-R", "C-R" }) do
+        db.chars[k].completed[1] = NOW + 2 * H
+        db.chars[k].completed[2] = NOW + 48 * H
+    end
+    cur, nxt = P.NextLogin(P.Build(db, NOW), "A-R")
+    check(cur == nil and nxt == nil, "all done: nothing next")
+end
+
+-- 14m. LaterCount: quests only past the daily budget
+do
+    local db = newDB({ dailyBudgetMinutes = 5 })   -- nothing fits (1 quest = 4+3+2)
+    addChar(db, "A-R", { level = 90 })
+    addQuest(db, 1, { gold = 100, hours = 48 })
+    addQuest(db, 2, { gold = 100, hours = 48 })
+    local plan = P.Build(db, NOW)
+    local cur = P.NextLogin(plan, "A-R")
+    check(cur == nil, "over-budget only: no 'current' work")
+    eq(P.LaterCount(plan, "A-R"), 2, "but 2 quests later")
+    db.settings.dailyBudgetMinutes = 0
+    eq(P.LaterCount(P.Build(db, NOW), "A-R"), 0, "no budget: nothing later")
+end
+
 -- 14d. FormatMinutes
 eq(P.FormatMinutes(45), "45 min", "minutes under an hour")
 eq(P.FormatMinutes(1003), "16h 43m", "hours and minutes")
