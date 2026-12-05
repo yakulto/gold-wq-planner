@@ -262,6 +262,27 @@ do
     C_Map = nil
 end
 
+-- 7i. turning in a world quest lowers that zone's Special Assignment count
+--     right away (world bosses don't count), then a rescan confirms
+do
+    local CT = ns.Scanner._CountTowardUnlock
+    db.quests[-9001] = { special = true, poi = true, title = "Special Assignment: X",
+                         zone = "Voidstorm", zoneKey = "Voidstorm", expiresAt = NOW + 3 * 86400 }
+    local c = { completed = {}, saNeed = { [-9001] = 3 } }
+    local realZone = ns.api.GetQuestZoneID
+    ns.api.GetQuestZoneID = function() return MAP end   -- MAP's name is "Voidstorm" in the stubs
+    check(CT(c, 777) and c.saNeed[-9001] == 2, "normal world quest: 3 -> 2")
+    world.tag[778] = { worldQuestType = 18 }              -- world boss
+    check(not CT(c, 778) and c.saNeed[-9001] == 2, "world boss doesn't count")
+    world.title[779] = "Lair: Someone"
+    check(not CT(c, 779) and c.saNeed[-9001] == 2, "Lair quest doesn't count")
+    c.saNeed[-9001] = 0
+    check(not CT(c, 780) and c.saNeed[-9001] == 0, "already unlocked: stays 0")
+    ns.api.GetQuestZoneID = realZone
+    world.tag[778], world.title[779] = nil, nil
+    db.quests[-9001] = nil
+end
+
 -- 7e. parsing the map tooltip's widget texts (as seen in 12.1.7)
 local PD, PU = ns.Scanner.ParseDuration, ns.Scanner.ParseUnlockNeed
 check(PD("Time Left: 6 |4Day:Days; 19 |4Hour:Hours;") == 6 * 86400 + 19 * 3600, "parse days+hours")

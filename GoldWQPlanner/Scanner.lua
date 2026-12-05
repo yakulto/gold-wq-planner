@@ -528,7 +528,14 @@ function Scanner.Scan(reason, manual)
             -- rebuilds it; a quick scan only updates what it saw.
             if full or not char.saNeed then char.saNeed = {} end
             for key, v in pairs(seenKeys or {}) do
-                if type(v) == "number" then char.saNeed[key] = v end
+                if type(v) == "number" then
+                    -- counts only go down within a week: on a quick scan
+                    -- (e.g. 3s after a turn-in) a tooltip that hasn't
+                    -- caught up yet must not undo the turn-in's decrement
+                    local cur = char.saNeed[key]
+                    if not full and type(cur) == "number" and cur < v then v = cur end
+                    char.saNeed[key] = v
+                end
             end
             -- a real Special Assignment quest visible to this character means
             -- it's unlocked here: nothing left to do for the unlock, for the
@@ -780,10 +787,46 @@ end
 ---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
+-- A world quest turned in counts toward its zone's Special Assignment
+-- unlock (world bosses don't): lower this character's count right away,
+-- then rescan shortly to read the real count from the map tooltip.
+-- Works for any world quest, gold or not. Returns true if a count changed.
+local function CountTowardUnlock(char, questID)
+    if not (char.saNeed and next(char.saNeed)) then return false end
+    if not api.IsWorldQuest(questID) then return false end
+    local info = api.GetTagInfo(questID)
+    local wt = info and info.worldQuestType
+    local title = api.GetQuestTitle(questID)
+    if wt == TAG.WorldBoss or (info and info.tagID == TAG.WorldBoss)
+        or (type(title) == "string" and title:sub(1, 5) == "Lair:") then
+        return false
+    end
+    local mapID = api.GetQuestZoneID(questID)
+    local rec = ns.db.quests[questID]
+    local _, zone = TopZone(mapID)
+    zone = zone or (rec and (rec.zoneKey or rec.zone))
+    if not zone then return false end
+    local changed = false
+    for key, n in pairs(char.saNeed) do
+        local sa = ns.db.quests[key]
+        if type(n) == "number" and n > 0 and sa and (sa.zoneKey or sa.zone) == zone then
+            char.saNeed[key] = n - 1
+            changed = true
+            Log("SA %s: %d -> %d after turning in %s", tostring(sa.title), n, n - 1, tostring(title or questID))
+        end
+    end
+    return changed
+end
+Scanner._CountTowardUnlock = CountTowardUnlock
+
 local function OnTurnedIn(questID, moneyReward)
     if not ns.db then return end
     local q = ns.db.quests[questID]
     local char = ns.RegisterCurrentChar()
+    if CountTowardUnlock(char, questID) then
+        ns:Fire("DATA_UPDATED")
+        Schedule(3, "turnin") -- confirm from the map tooltip
+    end
     if q then
         char.completed[questID] = q.expiresAt
         -- today's progress (all alts): the gold this turn-in paid
