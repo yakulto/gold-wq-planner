@@ -720,6 +720,13 @@ function Planner.Build(db, now)
     local urgentSeen, urgentAltSeen = {}, {}
     local urgentInZone = {} -- alt.key|zoneKey -> urgent quests done in Step 0
     local urgentUnlockInZone = {} -- same, without world bosses (they don't count toward SA unlocks)
+    -- where the current character is (scanner: db.here), if fresh (30 min)
+    local here = db.here
+    local hereChar, hereKey
+    if type(here) == "table" and here.charKey and here.zoneKey
+        and (now - (here.at or 0)) < 1800 then
+        hereChar, hereKey = here.charKey, here.zoneKey
+    end
     for _, alt in ipairs(alts) do
         local byZone = {}
         for _, c in ipairs(cands) do
@@ -877,12 +884,18 @@ function Planner.Build(db, now)
         -- after Step 0, while already there (no second flight)
         b.followsUrgent = (not b.urgentRun)
             and (urgentInZone[b.alt.key .. "|" .. tostring(b.zoneKey)] or 0) > 0 or nil
-        b.minutes = (b.questMinutes or 0) + (b.followsUrgent and 0 or travel)
+        -- the zone the current character is standing in (db.here, set by the
+        -- scanner; sub-areas count as their zone): do it first, no flight.
+        -- Unlike followsUrgent this still holds after the urgent quest there
+        -- is done (seen in-game: Voidstorm lost priority after Slayer's Rise).
+        b.hereNow = (not b.urgentRun) and hereKey ~= nil
+            and b.alt.key == hereChar and b.zoneKey == hereKey or nil
+        b.minutes = (b.questMinutes or 0) + ((b.followsUrgent or b.hereNow) and 0 or travel)
         b.urgent = b.urgentGold > 0
-        -- tiers: 3 = urgent run (Step 0); 2 = rest of an urgent quest's zone;
-        -- 1 = Special Assignment run (weekly cache with crests/gear, worth
-        -- more than its direct gold shows); 0 = everything else
-        b.tier = b.urgentRun and 3 or (b.followsUrgent and 2) or (b.special and 1) or 0
+        -- tiers: 3 = urgent run (Step 0); 2 = rest of an urgent quest's zone,
+        -- or the zone you're in; 1 = Special Assignment run (weekly cache
+        -- with crests/gear, worth more than its direct gold shows); 0 = rest
+        b.tier = b.urgentRun and 3 or ((b.followsUrgent or b.hereNow) and 2) or (b.special and 1) or 0
         b.isMax = IsMax(b.alt.char)
         local tierGold = b.gold
         if b.tier == 1 then tierGold = b.urgentGold + (b.specialGold or 0) end
@@ -964,6 +977,7 @@ function Planner.Build(db, now)
             special = b.special,
             unlockExtra = b.unlockExtra,
             followsUrgent = b.followsUrgent,
+            hereNow = b.hereNow,
             later = later,
             overBudget = later and b.urgent or false,
             quests = b.quests,

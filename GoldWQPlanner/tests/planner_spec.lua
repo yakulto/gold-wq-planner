@@ -923,6 +923,34 @@ do
     eq(#b, 1, "B already did quest 1")
 end
 
+-- 14s. the zone the current character is in comes first, with no flight,
+--      even after the urgent quest that brought it there is done
+--      (in-game: told to go to The Coiled Isle while already in Voidstorm)
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addChar(db, "B-R", { level = 90 })
+    local function zq(id, gold, zone)
+        local q = addQuest(db, id, { gold = gold, hours = 48, mapID = id, zone = zone })
+        q.zoneKey = zone
+    end
+    zq(1, 2000, "The Coiled Isle")   -- pays more per minute
+    zq(2, 300, "Voidstorm")
+    db.here = { charKey = "A-R", zoneKey = "Voidstorm", at = NOW - 60 }
+    local plan = P.Build(db, NOW)
+    local a = stepFor(plan, "A-R")
+    eq(a.bundles[1].zone, "Voidstorm", "the zone you're in comes first")
+    check(a.bundles[1].hereNow, "flagged 'you're here'")
+    eq(a.bundles[1].minutes, 4, "no flight counted for the zone you're in")
+    eq(a.bundles[2].zone, "The Coiled Isle", "then the rest")
+    local b = stepFor(plan, "B-R")
+    eq(b.bundles[1].zone, "The Coiled Isle", "other alts unaffected")
+    -- stale location (over 30 min old) is ignored
+    db.here.at = NOW - 3600
+    plan = P.Build(db, NOW)
+    eq(stepFor(plan, "A-R").bundles[1].zone, "The Coiled Isle", "stale location ignored")
+end
+
 -- 14d. FormatMinutes
 eq(P.FormatMinutes(45), "45 min", "minutes under an hour")
 eq(P.FormatMinutes(1003), "16h 43m", "hours and minutes")

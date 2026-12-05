@@ -460,6 +460,28 @@ local function InferSpecialCompletions(char, seenKeys, poiMaps, seenTitles, allo
     end
 end
 
+-- Where the current character is: ns.db.here = { charKey, zoneKey, at }
+-- (top-level zone name, so Slayer's Rise counts as Voidstorm), or nil
+-- outside Midnight. The planner puts that zone first for this character.
+-- Returns true if it changed.
+local function UpdateHere()
+    if not ns.db then return false end
+    local m = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local zone
+    if m and MapOrigin(m) == "midnight" then
+        local _, name = TopZone(m)
+        zone = name
+    end
+    local old = ns.db.here
+    if zone then
+        ns.db.here = { charKey = ns.charKey, zoneKey = zone, at = ns.now() }
+    else
+        ns.db.here = nil
+    end
+    return (old and old.zoneKey) ~= zone or (old and old.charKey) ~= ns.charKey
+end
+Scanner.UpdateHere = UpdateHere
+
 -- Which entries of a map listing are worth processing: world quests, plus
 -- Special Assignments even if the client doesn't flag them as world quests.
 -- Returns ok, reason.
@@ -503,6 +525,7 @@ function Scanner.Scan(reason, manual)
     local now = ns.now()
     ns.Prune(now)
     local char = ns.RegisterCurrentChar()
+    pcall(UpdateHere)
 
     local mapSet, fullList = BuildMapSet()
     -- retries after a full scan stay full: right after login some maps load
@@ -930,6 +953,9 @@ f:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     elseif event == "QUEST_LOG_UPDATE" then
         Throttled("quest log")
     elseif event == "ZONE_CHANGED_NEW_AREA" then
+        -- the plan puts the zone you're in first: update it right away
+        local ok, changed = pcall(UpdateHere)
+        if ok and changed then ns:Fire("DATA_UPDATED") end
         -- an alt with no quest data yet rescans on every zone change
         local c = ns.charKey and ns.db.chars[ns.charKey]
         if c and (c.scanEmpty or not c.wqUnlocked) then

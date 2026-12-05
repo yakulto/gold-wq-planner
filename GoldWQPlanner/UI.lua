@@ -819,6 +819,8 @@ local function UpdatePlanRow(r, d)
             label = label .. "  |cffff5050(will expire - over budget)|r"
         elseif b.later then
             label = label .. "  (later)"
+        elseif b.hereNow then
+            label = label .. "  |cff55ff55(you're here)|r"
         elseif b.followsUrgent then
             label = label .. "  |cff88ccff(already here after Step 0)|r"
         elseif b.urgent and not step.urgent then
