@@ -525,6 +525,55 @@ do
     eq(saRow.unlockNeed, nil, "unlocked alt: no +N to unlock on the row")
 end
 
+-- 14e. quests in a zone are walked as a short path (nearest next), starting
+--      at the soonest-expiring one; total time is unchanged by the order
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    -- expiry order 1,2,3,4 but positions: 1 at (0,0), 2 far (0.9,0.9),
+    -- 3 near 1 (0.1,0), 4 near 3 (0.2,0) -> route 1,3,4,2
+    local function at(id, hours, x, y)
+        local q = addQuest(db, id, { gold = 100, hours = hours, mapID = 20, zone = "Z" })
+        q.x, q.y, q.wpMapID = x, y, 20
+    end
+    at(1, 20, 0.0, 0.0)
+    at(2, 21, 0.9, 0.9)
+    at(3, 22, 0.1, 0.0)
+    at(4, 23, 0.2, 0.0)
+    local plan = P.Build(db, NOW)
+    local qs = plan.steps[1].bundles[1].quests
+    local order = {}
+    for i, q in ipairs(qs) do order[i] = q.questID end
+    eq(table.concat(order, ","), "1,3,4,2", "nearest-next route through the zone")
+    -- 4 quests at 4 min each, first one without the 60s walk... setting
+    -- source has no walk component, so 16 + 3 travel
+    eq(plan.steps[1].bundles[1].minutes, 4 * 4 + 3, "route order doesn't change total time")
+
+    -- positions on different maps: order left alone (by expiry)
+    db.quests[3].wpMapID = 99
+    plan = P.Build(db, NOW)
+    qs = plan.steps[1].bundles[1].quests
+    order = {}
+    for i, q in ipairs(qs) do order[i] = q.questID end
+    eq(table.concat(order, ","), "1,2,3,4", "mixed maps keep expiry order")
+end
+
+-- 14f. UrgentFor: this alt's Step 0 quests, soonest first, none for others
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addChar(db, "B-R", { level = 90, completed = { [1] = NOW + 5 * H, [2] = NOW + 3 * H } })
+    addQuest(db, 1, { gold = 100, hours = 5, mapID = 1, zone = "Z1", title = "Later urgent" })
+    addQuest(db, 2, { gold = 200, hours = 3, mapID = 2, zone = "Z2", title = "Sooner urgent" })
+    addQuest(db, 3, { gold = 300, hours = 40, mapID = 1, zone = "Z1", title = "Not urgent" })
+    local plan = P.Build(db, NOW)
+    local a = P.UrgentFor(plan, "A-R")
+    eq(#a, 2, "A has two urgent quests")
+    eq(a[1].title, "Sooner urgent", "soonest first")
+    eq(a[1].zone, "Z2", "zone carried")
+    eq(#P.UrgentFor(plan, "B-R"), 0, "B already did both urgent quests")
+end
+
 -- 14d. FormatMinutes
 eq(P.FormatMinutes(45), "45 min", "minutes under an hour")
 eq(P.FormatMinutes(1003), "16h 43m", "hours and minutes")

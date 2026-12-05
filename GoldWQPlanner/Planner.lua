@@ -24,6 +24,7 @@ local DEFAULT_SETTINGS = {
     excludeDungeon = true,
     useMeasuredTimes = true,   -- use timed quests instead of minutesPerQuest
     includeSpecialAssignments = true, -- weekly-cache WQs, planned even without gold
+    loginAlert = true,         -- chat reminder of this alt's urgent quests at login
 }
 Planner.DEFAULT_SETTINGS = DEFAULT_SETTINGS
 
@@ -68,6 +69,57 @@ function Planner.GoldText(copper)
     return Commas((copper or 0) / 10000) .. "g"
 end
 local GoldText = Planner.GoldText
+
+-- Orders a zone's quest rows as a short walking path: start at the first
+-- row (soonest to expire) and always go to the nearest unvisited quest.
+-- Leaves the order alone unless every row has a position on the same map
+-- (positions on different maps can't be compared).
+function Planner.OrderByRoute(quests)
+    local n = #quests
+    if n < 3 then return quests end
+    local mapID = quests[1].mapID
+    for _, q in ipairs(quests) do
+        if type(q.x) ~= "number" or type(q.y) ~= "number" or q.mapID ~= mapID then
+            return quests
+        end
+    end
+    local out, used = { quests[1] }, { [1] = true }
+    local cur = quests[1]
+    for _ = 2, n do
+        local best, bestD
+        for i, q in ipairs(quests) do
+            if not used[i] then
+                local dx, dy = q.x - cur.x, q.y - cur.y
+                local d = dx * dx + dy * dy
+                if not bestD or d < bestD then best, bestD = i, d end
+            end
+        end
+        used[best] = true
+        cur = quests[best]
+        out[#out + 1] = cur
+    end
+    return out
+end
+
+-- This alt's Step 0 quests for the login reminder, soonest first:
+-- { {title, zone, gold, special, expiresAt}, ... }
+function Planner.UrgentFor(plan, charKey)
+    local out = {}
+    for _, step in ipairs((plan and plan.urgent and plan.urgent.steps) or {}) do
+        if step.charKey == charKey then
+            for _, b in ipairs(step.bundles or {}) do
+                if not b.later then
+                    for _, q in ipairs(b.quests or {}) do
+                        out[#out + 1] = { title = q.title, zone = b.zone, gold = q.gold,
+                                          special = q.special, expiresAt = q.expiresAt }
+                    end
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, b) return (a.expiresAt or 0) < (b.expiresAt or 0) end)
+    return out
+end
 
 -- Minutes -> "45 min" or "16h 43m" (no leading "~").
 function Planner.FormatMinutes(m)
@@ -431,12 +483,9 @@ function Planner.Build(db, now)
                     local k = alt.key .. "|" .. tostring(zk)
                     urgentInZone[k] = (urgentInZone[k] or 0) + 1
                 end
+                -- full minutes for now; the walk to whichever quest ends up
+                -- first in the zone is dropped once the route order is known
                 local mins, src, gapMins = Planner.QuestMinutes(db, alt.key, c.id, s)
-                if #b.quests == 0 then
-                    -- first quest in the zone: getting there is minutesPerZoneTravel
-                    mins = mins - (gapMins or 0)
-                end
-                b.questMinutes = (b.questMinutes or 0) + mins
                 if q.special then
                     b.special = true
                     if not urgent then b.specialGold = (b.specialGold or 0) + q.gold end
@@ -444,6 +493,7 @@ function Planner.Build(db, now)
                 b.quests[#b.quests + 1] = {
                     special = q.special,
                     minutes = mins,
+                    gapMins = gapMins or 0,
                     timeSource = src,
                     questID = c.id,
                     title = q.title or ("Quest " .. tostring(c.id)),
@@ -465,6 +515,12 @@ function Planner.Build(db, now)
     end
     for _ in pairs(urgentSeen) do totals.urgentQuestCount = totals.urgentQuestCount + 1 end
     for _ in pairs(urgentAltSeen) do totals.urgentAlts = totals.urgentAlts + 1 end
+
+    -- walk each zone's quests as a short path (nearest next) instead of by
+    -- expiry; Special Assignments are moved last afterwards
+    for _, b in ipairs(bundles) do
+        b.quests = Planner.OrderByRoute(b.quests)
+    end
 
     -- Special Assignments unlock per character after SA_UNLOCK world quests in
     -- their zone: put them last in the run, and if the run plus the alt's
@@ -517,6 +573,12 @@ function Planner.Build(db, now)
     end
 
     for _, b in ipairs(bundles) do
+        -- final order known: sum quest minutes, dropping the walk to the
+        -- first quest (getting into the zone is minutesPerZoneTravel)
+        for i, q in ipairs(b.quests) do
+            if i == 1 then q.minutes = q.minutes - (q.gapMins or 0) end
+            b.questMinutes = (b.questMinutes or 0) + q.minutes
+        end
         b.minutes = (b.questMinutes or 0) + travel
         b.urgent = b.urgentGold > 0
         -- tiers: 2 = urgent run (Step 0); 1 = Special Assignment run (weekly

@@ -320,6 +320,33 @@ function ns.RegisterCurrentChar()
 end
 
 ---------------------------------------------------------------------------
+-- Login reminder: this alt's urgent (Step 0) quests, once per UI load,
+-- after the first scans have had time to finish.
+---------------------------------------------------------------------------
+local ALERT_DELAY = 20
+local function LoginAlert()
+    if not (ns.db and ns.charKey and ns.Planner) then return end
+    if not ns.Planner.GetSettings(ns.db).loginAlert then return end
+    local list = ns.Planner.UrgentFor(ns.GetPlan(), ns.charKey)
+    if #list == 0 then return end
+    local now = ns.now()
+    ns.print(string.format("%d urgent gold %s for this character (Step 0):",
+        #list, #list == 1 and "quest" or "quests"))
+    for i = 1, math.min(3, #list) do
+        local q = list[i]
+        print(string.format("  |cffff5050%s|r - %s - %s - expires in %s",
+            tostring(q.title), tostring(q.zone or "?"), ns.Planner.RewardText(q),
+            ns.FormatTimeLeft((q.expiresAt or now) - now)))
+    end
+    if #list > 3 then print(string.format("  ...and %d more. /gwq to see the plan.", #list - 3)) end
+end
+ns.LoginAlert = LoginAlert
+
+ns:RegisterCallback("LOGIN", function()
+    if C_Timer and C_Timer.After then C_Timer.After(ALERT_DELAY, LoginAlert) end
+end)
+
+---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
 local frame = CreateFrame("Frame")
@@ -400,6 +427,13 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
     elseif cmd == "debug" then
         if ns.Scanner then ns.Scanner.Debug() end
         if ns.ShowLog then ns.ShowLog() end
+    elseif cmd == "alert" then
+        local s = ns.db and ns.db.settings
+        if s then
+            s.loginAlert = not ns.Planner.GetSettings(ns.db).loginAlert
+            ns.print("Login reminder for urgent quests: " .. (s.loginAlert and "on" or "off") .. ".")
+            if s.loginAlert then LoginAlert() end
+        end
     elseif cmd == "log" then
         if ns.ShowLog then ns.ShowLog() end
     elseif cmd == "log clear" then
@@ -412,6 +446,7 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
         print("  /gwq reset - delete all stored data (asks first)")
         print("  /gwq debug - log every quest on the Midnight maps and why it's kept or skipped, then show the log")
         print("  /gwq log - show the debug log to copy (/gwq log clear empties it)")
+        print("  /gwq alert - turn the login reminder for urgent quests on/off")
         print("  /gwq help - this list")
     end
 end

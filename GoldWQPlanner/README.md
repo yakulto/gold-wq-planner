@@ -21,6 +21,7 @@ Copy the `GoldWQPlanner` folder into `World of Warcraft\_retail_\Interface\AddOn
 | `/gwq reset` | Delete all stored data (asks first) |
 | `/gwq debug` | Log every quest on the Midnight maps and why it's kept or skipped, then show the log |
 | `/gwq log` | Show the debug log in a copyable window (`/gwq log clear` empties it) |
+| `/gwq alert` | Turn the login reminder on/off: about 20 seconds after you log in, chat lists this character's urgent (Step 0) quests (on by default) |
 | `/gwq help` | List commands |
 
 ## Sending a debug log
@@ -52,7 +53,8 @@ The active world quest set is the same for every character, and gold is paid per
 2. **Candidate quests**: not expired, gold reward at or above the minimum, and not hidden by the type filters (PvP, pet battle, profession, elite, dungeon/raid).
 3. **Bundles**: for each eligible alt and zone, the quests that alt has not completed (or is locked out of). Cost is the sum of each quest's estimated minutes for that alt (measured, see below, or minutes-per-quest) plus travel-per-zone. Each alt also pays a login cost once.
 4. **Urgent**: a quest is urgent when it expires within the configured number of hours (default 12).
-5. **Ordering**: urgent bundles first, then everything else. Within each group, max-level alts come before low-level alts, then bundles are ranked by gold per minute (urgent gold per minute for urgent bundles). Ties favour an alt that is already logged in.
+5. **Route within a zone**: a zone's quests are listed as a short walking path, starting at the one that expires first and always going to the nearest next (when all their map positions are on the same map). Special Assignments stay last.
+6. **Ordering**: urgent bundles first, then everything else. Within each group, max-level alts come before low-level alts, then bundles are ranked by gold per minute (urgent gold per minute for urgent bundles). Ties favour an alt that is already logged in.
 6. **Daily budget** (optional): bundles that do not fit are marked "later". Urgent bundles that do not fit are flagged "will expire - over budget".
 7. **Advice** lines at the top of the Plan tab summarise urgent gold, the all-in estimate, the best single character, budget status, and alts with stale data.
 
