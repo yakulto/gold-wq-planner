@@ -1,0 +1,14 @@
+# Packaging for the BigWigs packager (used by CurseForge / Wago / GitHub
+# releases). The addon lives in the GoldWQPlanner/ folder of this repo;
+# the release zip contains only that folder, without the tests.
+package-as: GoldWQPlanner
+
+# use the hand-written changelog instead of one generated from commits
+manual-changelog: GoldWQPlanner/CHANGELOG.md
+
+move-folders:
+  GoldWQPlanner/GoldWQPlanner: GoldWQPlanner
+
+ignore:
+  - GoldWQPlanner/tests
+  - .pkgmeta

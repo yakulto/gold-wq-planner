@@ -36,6 +36,16 @@ local MIN_INTERVAL = 60 -- seconds between event-triggered scans
 local LOCK_GRACE = 300
 
 local lastScan = 0 -- GetTime() of last scan
+
+-- Lighter scans: most of the ~118 Midnight maps (dungeons, delves, crypts)
+-- never have world quests. A full scan (login, manual, zone change, every
+-- FULL_EVERY seconds) remembers which maps had quests or Special Assignment
+-- icons; quick scans in between only check those plus the main zone maps.
+local FULL_EVERY = 600
+local lastFull = nil      -- GetTime() of the last full scan
+local productive = {}     -- mapID -> true: had entries in the last full scan
+local FULL_REASONS = { login = true, manual = true, reset = true, zone = true, empty = true }
+local lastWasFull = false -- retries follow up the scan before them in the same mode
 local retries = 0
 local deferred = false
 local queued = false
@@ -148,7 +158,9 @@ local function Classify(entry, info)
         petBattle = wt == TAG.PetBattle,
         profession = wt == TAG.Profession or (trade ~= nil and trade ~= 0),
         dungeon = wt == TAG.Dungeon or wt == TAG.Raid,
-        elite = (info and info.isElite) or wt == TAG.WorldBoss or tagID == TAG.WorldBoss or false,
+        elite = (info and info.isElite) and true or false,
+        -- world bosses are group content: their own flag and filter
+        worldBoss = (wt == TAG.WorldBoss or tagID == TAG.WorldBoss) and true or false,
         special = wt == TAG.Capstone or entry.questTagType == TAG.Capstone,
     }
 end
@@ -177,7 +189,7 @@ local function ProcessEntry(entry, now, mapID)
             -- and during rescans): keep the expiry we already know, or an
             -- urgent quest would jump to the weekly reset and leave Step 0
             secs = known.expiresAt - now
-        elseif special or flags.elite then
+        elseif special or flags.elite or flags.worldBoss then
             -- Special Assignments and world bosses really have no timer;
             -- they last until the weekly reset
             secs, fallback = api.GetSecondsUntilWeeklyReset(), true
@@ -197,6 +209,7 @@ local function ProcessEntry(entry, now, mapID)
         quests[id] = q
         q.pvp, q.petBattle, q.profession = flags.pvp, flags.petBattle, flags.profession
         q.dungeon, q.elite = flags.dungeon, flags.elite
+        q.worldBoss = flags.worldBoss or nil
         q.special = special or nil
         q.title = title or q.title or ("Quest " .. id)
         q.mapID = api.GetQuestZoneID(id) or entry.mapID or mapID
@@ -381,7 +394,9 @@ end
 -- as a locked POI nor as a real quest (on a map whose POIs loaded) has been
 -- completed by this character: locked alts see the POI, unlocked alts see
 -- the quest, finished alts see nothing.
-local function InferSpecialCompletions(char, seenKeys, poiMaps, seenTitles)
+-- allowVisibility: only on full scans (a quick scan skips maps, so "not
+-- seen" could mean "not looked at"); the quest-ID check runs on any scan.
+local function InferSpecialCompletions(char, seenKeys, poiMaps, seenTitles, allowVisibility)
     char.completed = char.completed or {}
     for key, q in pairs(ns.db.quests) do
         -- direct check first: any known quest ID for it flagged completed
@@ -394,7 +409,7 @@ local function InferSpecialCompletions(char, seenKeys, poiMaps, seenTitles)
                 end
             end
         end
-        if q.poi and q.special and not char.completed[key]
+        if allowVisibility and q.poi and q.special and not char.completed[key]
             and not seenKeys[key] and not seenTitles[q.title or ""]
             and q.wpMapID and poiMaps[q.wpMapID] then
             if not char.completed[key] then
@@ -443,7 +458,24 @@ function Scanner.Scan(reason, manual)
     ns.Prune(now)
     local char = ns.RegisterCurrentChar()
 
-    local mapSet, mapList = BuildMapSet()
+    local mapSet, fullList = BuildMapSet()
+    -- retries after a full scan stay full: right after login some maps load
+    -- late, and a quick retry would skip them for up to FULL_EVERY
+    local full = FULL_REASONS[reason] or not lastFull or (GetTime() - lastFull) > FULL_EVERY
+        or not next(productive) or (reason == "retry" and lastWasFull)
+    lastWasFull = full and true or false
+    local mapList = fullList
+    if not full then
+        local base = {}
+        for _, id in ipairs(ZONE_MAPS) do base[id] = true end
+        for _, id in ipairs(LOOSE_MAPS) do base[id] = true end
+        local here = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+        if here then base[here] = true end
+        mapList = {}
+        for _, id in ipairs(fullList) do
+            if base[id] or productive[id] then mapList[#mapList + 1] = id end
+        end
+    end
     local seen = {}
     local mapLoaded = {} -- maps that returned data this scan
     local sawWQ, pending = false, 0
@@ -469,6 +501,13 @@ function Scanner.Scan(reason, manual)
     local poiSA = 0
     do
         local ok, n, seenKeys, poiMaps = pcall(ScanSpecialPOIs, mapList, now)
+        if full then
+            -- remember which maps are worth checking on quick scans
+            productive = {}
+            for id in pairs(mapLoaded) do productive[id] = true end
+            for id in pairs((ok and poiMaps) or {}) do productive[id] = true end
+            lastFull = GetTime()
+        end
         if ok then
             poiSA = n or 0
             -- titles of real Special Assignment quests visible to this character
@@ -479,12 +518,15 @@ function Scanner.Scan(reason, manual)
             end
             -- only for characters that can see Midnight WQs at all (low-level
             -- alts see no Special Assignments either, without having done them)
+            -- completion inference needs the full picture: a quick scan
+            -- skips maps, so "not seen" could just mean "not looked at"
             if sawWQ then
-                pcall(InferSpecialCompletions, char, seenKeys or {}, poiMaps or {}, seenTitles)
+                pcall(InferSpecialCompletions, char, seenKeys or {}, poiMaps or {}, seenTitles, full)
             end
             -- per-character unlock progress read from the POI tooltip:
-            -- "Complete N world quests in <zone> to unlock"
-            char.saNeed = {}
+            -- "Complete N world quests in <zone> to unlock". A full scan
+            -- rebuilds it; a quick scan only updates what it saw.
+            if full or not char.saNeed then char.saNeed = {} end
             for key, v in pairs(seenKeys or {}) do
                 if type(v) == "number" then char.saNeed[key] = v end
             end
@@ -571,8 +613,8 @@ function Scanner.Scan(reason, manual)
         end
         local nlocked = 0
         for _ in pairs(char.locked or {}) do nlocked = nlocked + 1 end
-        Log("scan(%s) %s: maps with data %d/%d, quests seen %d, kept %d (SA %d), locked SA POIs %d, rewards loading %d, locked %d, unlocked=%s, empty=%s",
-            tostring(reason), tostring(ns.charKey), loaded, #mapList, (function()
+        Log("scan(%s, %s) %s: maps with data %d/%d, quests seen %d, kept %d (SA %d), locked SA POIs %d, rewards loading %d, locked %d, unlocked=%s, empty=%s",
+            tostring(reason), full and "full" or "quick", tostring(ns.charKey), loaded, #mapList, (function()
                 local n = 0; for _ in pairs(seen) do n = n + 1 end; return n end)(),
             kept, sa, poiSA, pending, nlocked, tostring(char.wqUnlocked), tostring(char.scanEmpty))
     end
@@ -759,7 +801,20 @@ local function Throttled(reason)
     if GetTime() - lastScan > MIN_INTERVAL then Schedule(2, reason) end
 end
 
+-- Opening the world map loads quest reward data, so rescan then (quick,
+-- and at most every 15s): gold quests stuck at "rewards loading" show up.
+local MAP_RESCAN_GAP = 15
+local mapHooked = false
+local function HookWorldMap()
+    if mapHooked or not WorldMapFrame or not WorldMapFrame.HookScript then return end
+    mapHooked = true
+    WorldMapFrame:HookScript("OnShow", function()
+        if ns.db and GetTime() - lastScan > MAP_RESCAN_GAP then Schedule(1, "map") end
+    end)
+end
+
 local f = CreateFrame("Frame")
+f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:RegisterEvent("QUEST_LOG_UPDATE")
 f:RegisterEvent("ZONE_CHANGED_NEW_AREA")
@@ -767,8 +822,14 @@ f:RegisterEvent("QUEST_TURNED_IN")
 f:RegisterEvent("QUEST_DATA_LOAD_RESULT")
 f:RegisterEvent("PLAYER_REGEN_ENABLED")
 f:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
+    if event == "ADDON_LOADED" then
+        -- the world map's code can load after this addon
+        if arg1 == "Blizzard_WorldMap" then HookWorldMap() end
+        return
+    end
     if not ns.db then return end
     if event == "PLAYER_ENTERING_WORLD" then
+        HookWorldMap()
         Schedule(5, "login")
     elseif event == "QUEST_LOG_UPDATE" then
         Throttled("quest log")

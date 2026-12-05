@@ -21,6 +21,7 @@ Copy the `GoldWQPlanner` folder into `World of Warcraft\_retail_\Interface\AddOn
 | `/gwq reset` | Delete all stored data (asks first) |
 | `/gwq debug` | Log every quest on the Midnight maps and why it's kept or skipped, then show the log |
 | `/gwq log` | Show the debug log in a copyable window (`/gwq log clear` empties it) |
+| `/gwq warn <minutes>` | Warn (chat, on-screen, sound) when one of this character's planned quests expires within that many minutes (default 30; `0` = off) |
 | `/gwq alert` | Turn the login reminder on/off: about 20 seconds after you log in, chat lists this character's urgent (Step 0) quests (on by default) |
 | `/gwq help` | List commands |
 
@@ -99,6 +100,15 @@ The addon times every gold world quest you do, on every alt: from entering the q
 ## Faction / renown locked quests
 
 Some world quests only show for some characters (for example faction-gated quests in the Voidstorm). The addon detects this per alt automatically: if another alt has seen a quest for at least 5 minutes and this alt's scan of the same, loaded map does not list it (and it hasn't completed it), the quest is marked locked for this alt and left out of its plan. If the alt later sees the quest (new faction, renown unlocked), the lock clears on the next scan. An alt that hasn't logged in since a quest appeared is assumed able to do it until its next scan.
+
+## More options
+
+- **Alt priority** (Alts tab, `^` / `-` / `v`): high alts are planned before others, low after. Urgent (Step 0) work still comes first.
+- **Exclude world bosses (group content)** (Options): hides world bosses separately from elite quests.
+- **World bosses** don't count toward a Special Assignment unlock: confirmed for "Lair:" bosses, and forum reports say outdoor bosses don't either (not yet confirmed in-game).
+- **Scanning**: a full scan of all Midnight maps runs at login, on Scan now, on zone changes and every 10 minutes; in between, quick scans only check maps that had quests. Opening the world map also rescans (it loads reward data).
+
+See `CHANGELOG.md` for what changed in each version.
 
 ## Known limitations
 

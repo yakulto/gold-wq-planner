@@ -814,6 +814,44 @@ do
     eq(plan.steps[1].bundles[1].unlockExtra, nil, "no extra unlock quests added to the time")
 end
 
+-- 14n4. "Lair:" world bosses don't count toward a Special Assignment unlock
+--       (in-game: Lair: Nymrissa Wavecaller didn't count for Wraith Wrath —
+--       it completes inside the lair), but other world bosses do
+do
+    local function saRowOf(plan)
+        for _, b in ipairs(plan.steps[1].bundles) do
+            for _, q in ipairs(b.quests) do if q.special then return q end end
+        end
+    end
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    local title = "Special Assignment: Wraith Wrath"
+    local sa = addQuest(db, -8927, { gold = 0, special = true, mapID = 2512, zone = "The Coiled Isle", title = title })
+    sa.poi = true
+    local lair = addQuest(db, 97128, { gold = 983, mapID = 2512, zone = "The Coiled Isle",
+                                       title = "Lair: Nymrissa Wavecaller" })
+    lair.worldBoss = true
+    db.chars["A-R"].saNeed = { [-8927] = 1 }
+    eq(saRowOf(P.Build(db, NOW)).unlockNeed, 1, "Lair boss in the run doesn't cover the 1 needed -> +1")
+
+    -- a completed Lair quest doesn't count either (estimate path)
+    db.chars["A-R"].saNeed = nil
+    db.chars["A-R"].completed[97128] = NOW + 48 * H
+    eq(saRowOf(P.Build(db, NOW)).unlockNeed, 3, "completed Lair quest not counted: estimate stays 3")
+
+    -- outdoor world bosses don't count either (forum reports; flagged by tag)
+    db.chars["A-R"].completed[97128] = nil
+    db.quests[97128] = nil
+    local wb = addQuest(db, 92123, { gold = 500, mapID = 2512, zone = "The Coiled Isle", title = "Cragpine" })
+    wb.worldBoss = true
+    db.chars["A-R"].saNeed = { [-8927] = 1 }
+    eq(saRowOf(P.Build(db, NOW)).unlockNeed, 1, "outdoor world boss doesn't cover it either")
+
+    -- a normal world quest in the run does count
+    addQuest(db, 92200, { gold = 200, mapID = 2512, zone = "The Coiled Isle", title = "Normal Quest" })
+    eq(saRowOf(P.Build(db, NOW)).unlockNeed, nil, "normal world quest in the run covers it")
+end
+
 -- 14o. the rest of an urgent quest's zone comes right after Step 0, with
 --      no second flight; that alt's other zones come after it
 do
@@ -829,6 +867,60 @@ do
     eq(bs[1].minutes, 4, "no flight counted: already there after Step 0")
     eq(bs[2].zone, "Rich Zone", "other zones after it, even if they pay more")
     check(not bs[2].followsUrgent, "other zone not flagged")
+end
+
+-- 14p. alt priority: high before normal before low; urgent work still first
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addChar(db, "B-R", { level = 90 })
+    addChar(db, "C-R", { level = 90 })
+    addQuest(db, 1, { gold = 100, hours = 48 })
+    db.chars["C-R"].priority = "high"
+    db.chars["A-R"].priority = "low"
+    local plan = P.Build(db, NOW)
+    eq(plan.steps[1].charKey, "C-R", "high-priority alt first")
+    eq(plan.steps[3].charKey, "A-R", "low-priority alt last")
+    -- an urgent quest for the low alt still goes to Step 0 first
+    addQuest(db, 2, { gold = 100, hours = 2, mapID = 9, zone = "Z9" })
+    db.chars["B-R"].completed[2] = NOW + 2 * H
+    db.chars["C-R"].completed[2] = NOW + 2 * H
+    plan = P.Build(db, NOW)
+    eq(plan.urgent.steps[1].charKey, "A-R", "low-priority alt's urgent quest still in Step 0")
+end
+
+-- 14q. world bosses: own filter; elite filter no longer hides them; long default
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    local wb = addQuest(db, 1, { gold = 1000 })
+    wb.worldBoss = true
+    addQuest(db, 2, { gold = 100, elite = true })
+    db.settings.excludeElite = true
+    local ids = questIds(stepFor(P.Build(db, NOW), "A-R"))
+    check(ids[1] and not ids[2], "elite filter hides elites but not world bosses")
+    db.settings.excludeElite = false
+    db.settings.excludeWorldBoss = true
+    ids = questIds(stepFor(P.Build(db, NOW), "A-R"))
+    check(not ids[1] and ids[2], "world-boss filter hides world bosses only")
+    check(adviceHas(P.Build(db, NOW), "world boss 1"), "hidden-by-filter tip names world bosses")
+    eq((P.QuestMinutes(db, "A-R", 1)), 10, "world boss uses the long-quest default")
+end
+
+-- 14r. ExpiringFor: this alt's quests expiring within the window
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addChar(db, "B-R", { level = 90, completed = { [1] = NOW + 600 } })
+    addQuest(db, 1, { gold = 100, hours = 600 / H })     -- 10 min
+    addQuest(db, 2, { gold = 100, hours = 1500 / H })    -- 25 min
+    addQuest(db, 3, { gold = 100, hours = 2 })           -- 2 h
+    local plan = P.Build(db, NOW)
+    local a = P.ExpiringFor(plan, "A-R", NOW, 30 * 60)
+    eq(#a, 2, "two quests within 30 min")
+    eq(a[1].questID, 1, "soonest first")
+    local b = P.ExpiringFor(plan, "B-R", NOW, 30 * 60)
+    eq(#b, 1, "B already did quest 1")
 end
 
 -- 14d. FormatMinutes

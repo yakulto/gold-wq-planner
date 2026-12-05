@@ -22,6 +22,8 @@ local DEFAULT_SETTINGS = {
     excludePetBattle = true,
     excludeProfession = true,
     excludeElite = false,
+    excludeWorldBoss = false,  -- world bosses (group content), separate from elite
+    expiryWarnMinutes = 30,    -- warn in-game when this alt's quest expires within this (0 = off)
     excludeDungeon = true,
     useMeasuredTimes = true,   -- use timed quests instead of minutesPerQuest
     includeSpecialAssignments = true, -- weekly-cache WQs, planned even without gold
@@ -215,6 +217,34 @@ function Planner.LaterCount(plan, charKey)
     return n
 end
 
+-- This character's planned quests (within budget) that expire within secs,
+-- soonest first: { {questID, title, zone, gold, special, expiresAt}, ... }
+function Planner.ExpiringFor(plan, charKey, now, secs)
+    local out, seen = {}, {}
+    local function scan(steps)
+        for _, step in ipairs(steps or {}) do
+            if step.charKey == charKey then
+                for _, b in ipairs(step.bundles or {}) do
+                    if not b.later then
+                        for _, q in ipairs(b.quests or {}) do
+                            local left = (q.expiresAt or 0) - now
+                            if left > 0 and left <= secs and not seen[q.questID] then
+                                seen[q.questID] = true
+                                out[#out + 1] = { questID = q.questID, title = q.title, zone = b.zone,
+                                                  gold = q.gold, special = q.special, expiresAt = q.expiresAt }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    scan(plan and plan.urgent and plan.urgent.steps)
+    scan(plan and plan.steps)
+    table.sort(out, function(a, b) return a.expiresAt < b.expiresAt end)
+    return out
+end
+
 -- This alt's Step 0 quests for the login reminder, soonest first:
 -- { {title, zone, gold, special, expiresAt}, ... }
 function Planner.UrgentFor(plan, charKey)
@@ -267,6 +297,13 @@ function Planner.Eligibility(char, s)
 end
 
 -- All known characters, sorted: max level first, level descending, name.
+-- User-set alt priority (Alts tab): "high" 2, normal 1, "low" 0.
+function Planner.PriorityRank(char)
+    local p = char and char.priority
+    if p == "high" then return 2 elseif p == "low" then return 0 end
+    return 1
+end
+
 function Planner.SortedChars(db)
     local list = {}
     for key, char in pairs((db and db.chars) or {}) do
@@ -275,6 +312,8 @@ function Planner.SortedChars(db)
         end
     end
     table.sort(list, function(a, b)
+        local ap, bp = Planner.PriorityRank(a.char), Planner.PriorityRank(b.char)
+        if ap ~= bp then return ap > bp end
         local am, bm = IsMax(a.char), IsMax(b.char)
         if am ~= bm then return am end
         local al, bl = a.char.level or 0, b.char.level or 0
@@ -293,8 +332,9 @@ local function Filtered(q, s)
     if s.excludePvP and q.pvp then return "PvP" end
     if s.excludePetBattle and q.petBattle then return "pet battle" end
     if s.excludeProfession and q.profession then return "profession" end
+    if s.excludeWorldBoss and q.worldBoss then return "world boss" end
     -- Special Assignments are solo content even if flagged elite
-    if s.excludeElite and q.elite and not q.special then return "elite" end
+    if s.excludeElite and q.elite and not q.special and not q.worldBoss then return "elite" end
     if s.excludeDungeon and q.dungeon then return "dungeon" end
     return nil
 end
@@ -554,7 +594,7 @@ end
 -- than a normal world quest.
 local function IsLongQuest(db, questID)
     local q = questID and db and db.quests and db.quests[questID]
-    return q and (q.elite or q.special) and true or false
+    return q and (q.elite or q.special or q.worldBoss) and true or false
 end
 Planner.IsLongQuest = IsLongQuest
 
@@ -602,6 +642,24 @@ end
 -- Build
 ---------------------------------------------------------------------------
 
+-- World bosses don't count toward a zone's Special Assignment unlock: seen
+-- in-game for "Lair: Nymrissa Wavecaller" (The Coiled Isle), and forum posts
+-- say outdoor world bosses don't either (not confirmed in-game yet).
+-- "Lair:" in the title also catches older records saved before world bosses
+-- had their own flag. If outdoor bosses turn out to count, change only
+-- CountsTowardUnlock below.
+local LAIR_PREFIX = "Lair:"
+local function IsLair(q)
+    local t = q and q.title
+    return type(t) == "string" and t:sub(1, #LAIR_PREFIX) == LAIR_PREFIX
+end
+Planner.IsLair = IsLair
+
+local function CountsTowardUnlock(q)
+    return not (q.worldBoss or IsLair(q))
+end
+Planner.CountsTowardUnlock = CountsTowardUnlock
+
 -- Grouping key for a quest's zone: the zone NAME (top level, so sub-areas
 -- like Slayer's Rise group with Voidstorm) set by the scanner. Records
 -- saved before that fall back to their stored zone name too — falling back
@@ -613,6 +671,11 @@ end
 Planner.ZoneKeyOf = ZoneKeyOf
 
 local function Better(a, b, loggedIn)
+    -- urgent work (Step 0 = 3, rest of its zone = 2) comes first whatever
+    -- the alt priority; below that the user's alt priority wins
+    if a.tier ~= b.tier and max(a.tier, b.tier) >= 2 then return a.tier > b.tier end
+    local ap, bp = Planner.PriorityRank(a.alt.char), Planner.PriorityRank(b.alt.char)
+    if ap ~= bp then return ap > bp end
     if a.tier ~= b.tier then return a.tier > b.tier end
     -- max-level alts always come before low-level ones (user priority),
     -- otherwise a low alt with more undone quests looks "more efficient".
@@ -656,6 +719,7 @@ function Planner.Build(db, now)
     local bundles = {}
     local urgentSeen, urgentAltSeen = {}, {}
     local urgentInZone = {} -- alt.key|zoneKey -> urgent quests done in Step 0
+    local urgentUnlockInZone = {} -- same, without world bosses (they don't count toward SA unlocks)
     for _, alt in ipairs(alts) do
         local byZone = {}
         for _, c in ipairs(cands) do
@@ -681,6 +745,10 @@ function Planner.Build(db, now)
                 if urgentRun then
                     local k = alt.key .. "|" .. tostring(zk)
                     urgentInZone[k] = (urgentInZone[k] or 0) + 1
+                    -- world bosses don't count toward a Special Assignment unlock
+                    if CountsTowardUnlock(q) then
+                        urgentUnlockInZone[k] = (urgentUnlockInZone[k] or 0) + 1
+                    end
                 end
                 -- full minutes for now; the walk to whichever quest ends up
                 -- first in the zone is dropped once the route order is known
@@ -702,6 +770,7 @@ function Planner.Build(db, now)
                     mapID = q.wpMapID or q.mapID,
                     x = q.x, y = q.y,
                     subzone = q.subzone,
+                    worldBoss = q.worldBoss,
                 }
                 b.gold = b.gold + q.gold
                 if urgent then
@@ -740,14 +809,16 @@ function Planner.Build(db, now)
     for _, b in ipairs(bundles) do
         if b.special then
             -- urgent quests this alt does in the zone in Step 0 count too
-            local others = urgentInZone[b.alt.key .. "|" .. tostring(b.zoneKey)] or 0
+            -- (world bosses excluded)
+            local others = urgentUnlockInZone[b.alt.key .. "|" .. tostring(b.zoneKey)] or 0
             for _, q in ipairs(b.quests) do
-                if not q.special then others = others + 1 end
+                -- world bosses don't count toward the unlock
+                if not q.special and CountsTowardUnlock(q) then others = others + 1 end
             end
             local doneHere = 0
             for id in pairs(b.alt.char.completed or {}) do
                 local dq = db.quests and db.quests[id]
-                if dq and not dq.special and ZoneKeyOf(dq) == b.zoneKey then
+                if dq and not dq.special and CountsTowardUnlock(dq) and ZoneKeyOf(dq) == b.zoneKey then
                     doneHere = doneHere + 1
                 end
             end

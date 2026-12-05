@@ -1,0 +1,29 @@
+# Changelog
+
+## 0.2.0 — 2026-12-05
+
+### Added
+- **Display modes**: Full / Mini / Micro, toggled in the window. Mini shows this character's remaining quests; Micro is a one-line bar (click switches mode, Shift-click for a quick look that keeps the bar).
+- **Next login** line ("Finish here first, then log in …") in every mode, the tooltips and the login chat reminder.
+- **Expiry warning** while playing: chat, on-screen message and sound when one of this character's quests expires within 30 min (`/gwq warn <minutes>`, `0` = off).
+- **Alt priority** on the Alts tab (`^` high, `-` normal, `v` low): high alts are planned first, low last; urgent quests still come first.
+- **World-boss filter** ("Exclude world bosses (group content)"), separate from the elite filter. Note: "Exclude elite quests" no longer hides world bosses — tick the new box if you hid them that way.
+- **Rescan on opening the world map** (it loads reward data), at most every 15 s.
+- **Lighter scans**: a full scan of all Midnight maps at login, on manual scans, on zone changes and every 10 min; quick scans in between check only maps that had quests.
+- Mini mode: map pins and sub-area names on quest rows.
+- Quests tab: **Discovered** column (when the addon first recorded a quest).
+- Daily / weekly **reset countdown** in the title bar and tooltips.
+- **Today's progress** ("Today: …g from N quests"), stale-alt markers ("scanned 2d ago"), zone-row waypoints (TomTom-aware), "rewards still loading" tip.
+- **Per-quest times**: Shift-click a quest to set its minutes; a longer default for elite, world boss and Special Assignment quests.
+- **Measured travel**: zone-to-zone travel and login time learn from play.
+- **Routing**: each zone's quests ordered as a short walking path; the rest of an urgent quest's zone comes right after Step 0; sub-areas (Slayer's Rise, Val, Naigtal) count as part of their zone.
+- Login reminder for this character's urgent quests (`/gwq alert`).
+
+### Fixed
+- Special Assignment unlock counts: read per character from the map tooltip, found under either stored copy of the assignment; world bosses don't count toward the unlock (confirmed for "Lair:" bosses; outdoor bosses per forum reports).
+- One zone split into two runs before records were refreshed.
+- Micro bar click and quick-look behaviour (underline, closing, `/gwq`).
+
+## 0.1.0
+
+- First version: gold world quest scanning across alts, account-wide storage, the plan with Step 0 (urgent), Special Assignments (incl. locked ones from map icons), faction/renown lock detection, measured quest times, ElvUI skin and DataText, debug log (`/gwq debug`, `/gwq log`).

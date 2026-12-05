@@ -109,6 +109,8 @@ local function CreateMiniRow(parent)
     r.c2 = fs(158, 70, "RIGHT")
     r.c3 = fs(232, 46, "RIGHT")
 
+    r.pin = H.CreatePin(r)
+
     r:SetScript("OnClick", function(self)
         if IsShiftKeyDown() and self.onShiftClick then
             self.onShiftClick()
@@ -131,6 +133,11 @@ end
 -- Rows are recycled: reset every field UpdateMiniRow may set.
 local function ResetMiniRow(r)
     r.onClick, r.onShiftClick, r.tip = nil, nil, nil
+    r.pin:Hide()
+    r.pin:ClearAllPoints()
+    r.pin:SetPoint("LEFT", r, "LEFT", 4, 0)
+    r.c1:ClearAllPoints()
+    r.c1:SetPoint("LEFT", r, "LEFT", 4, 0)
     r.c1:SetWidth(150)
     r.c1:SetText("")
     r.c2:SetText("")
@@ -157,6 +164,20 @@ local function UpdateMiniRow(r, d)
     local q = d.q
     local now = ns.now()
     local title = H.DisplayTitle(q) .. H.UnlockNote(q)
+    if q.subzone then
+        title = title .. "  |cffaaaaaa" .. DOT .. " " .. q.subzone .. "|r"
+    end
+    if q.mapID and q.x and q.y then
+        local fb = H.ShowPin(r, 4)
+        if fb ~= "" then
+            title = fb .. title
+        else
+            -- pin shown: indent by anchor, not spaces
+            r.c1:ClearAllPoints()
+            r.c1:SetPoint("LEFT", r, "LEFT", 20, 0)
+            r.c1:SetWidth(134)
+        end
+    end
     r.c1:SetText(title)
     r.c2:SetText(ns.Planner.RewardText(q))
     r.c3:SetText(ns.FormatTimeLeft((q.expiresAt or now) - now))

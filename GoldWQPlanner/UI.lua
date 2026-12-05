@@ -508,6 +508,15 @@ ns.UIH = {
     TimeHint = TimeHint,
     QuestWord = QuestWord,
     LoginTarget = LoginTarget,
+    ShowPin = ShowPin,
+    CreatePin = function(r)
+        local t = r:CreateTexture(nil, "OVERLAY")
+        t:SetSize(12, 12)
+        ResolvePinAtlas(t)
+        if PIN_ATLAS then t:SetAtlas(PIN_ATLAS) end
+        t:Hide()
+        return t
+    end,
     COLOR_WHITE = COLOR_WHITE, COLOR_GREY = COLOR_GREY, COLOR_RED = COLOR_RED, COLOR_GOLD = COLOR_GOLD,
 }
 
@@ -1204,12 +1213,38 @@ local function CreateAltRow(parent)
         f:SetWordWrap(false)
         return f
     end
-    r.name = fs(30, 140, "LEFT")
-    r.level = fs(174, 30, "RIGHT")
-    r.age = fs(210, 70, "LEFT")
-    r.remaining = fs(284, 84, "RIGHT")
-    r.speed = fs(376, 44, "RIGHT")
-    r.status = fs(428, 124, "LEFT")
+    r.name = fs(30, 112, "LEFT")
+    r.level = fs(146, 28, "RIGHT")
+    r.age = fs(208, 64, "LEFT")
+    r.remaining = fs(276, 80, "RIGHT")
+    r.speed = fs(362, 40, "RIGHT")
+    r.status = fs(410, 140, "LEFT")
+
+    -- priority: click cycles normal -> high -> low -> normal
+    r.prio = CreateFrame("Button", nil, r)
+    r.prio:SetSize(22, 16)
+    r.prio:SetPoint("LEFT", r, "LEFT", 180, 0)
+    r.prio.text = r.prio:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    r.prio.text:SetAllPoints()
+    r.prio.text:SetJustifyH("CENTER")
+    r.prio:SetScript("OnClick", function()
+        local d = r.data
+        local c = d and ns.db.chars[d.key]
+        if c then
+            if c.priority == "high" then c.priority = "low"
+            elseif c.priority == "low" then c.priority = nil
+            else c.priority = "high" end
+            ns:Fire("DATA_UPDATED")
+        end
+    end)
+    r.prio:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Priority: High / Normal / Low", 1, 1, 1)
+        GameTooltip:AddLine("High alts are planned before others, low after (urgent quests still come first). Click to change.",
+            0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end)
+    r.prio:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     local function button(x, text, onClick)
         local b = skin("button", CreateFrame("Button", nil, r, "UIPanelButtonTemplate"))
@@ -1266,6 +1301,16 @@ local function UpdateAltRow(r, d)
     r.status:SetText(status)
     SetColor(r.status, d.ok and COLOR_WHITE or COLOR_GREY)
     r.reset:SetShown(c.include ~= nil)
+    if c.priority == "high" then
+        r.prio.text:SetText("^")
+        SetColor(r.prio.text, COLOR_GREEN)
+    elseif c.priority == "low" then
+        r.prio.text:SetText("v")
+        SetColor(r.prio.text, { 1, 0.5, 0.2 })
+    else
+        r.prio.text:SetText("-")
+        SetColor(r.prio.text, COLOR_GREY)
+    end
 end
 
 local function BuildAltsPanel(parent)
@@ -1284,12 +1329,13 @@ local function BuildAltsPanel(parent)
 
     local hdr = CreateHeaderRow(p, {
         { 0, 28, "CENTER", "Use" },
-        { 30, 140, "LEFT", "Character" },
-        { 174, 30, "RIGHT", "Lv" },
-        { 210, 70, "LEFT", "Last scan" },
-        { 284, 84, "RIGHT", "Gold left" },
-        { 376, 44, "RIGHT", "Speed" },
-        { 428, 124, "LEFT", "Status" },
+        { 30, 112, "LEFT", "Character" },
+        { 146, 28, "RIGHT", "Lv" },
+        { 178, 26, "CENTER", "Prio" },
+        { 208, 64, "LEFT", "Last scan" },
+        { 276, 80, "RIGHT", "Gold left" },
+        { 362, 40, "RIGHT", "Speed" },
+        { 410, 140, "LEFT", "Status" },
     })
     hdr:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -30)
     hdr:SetPoint("TOPRIGHT", p, "TOPRIGHT", -26, -30)
@@ -1330,7 +1376,8 @@ local CHECK_OPTIONS = {
     { "excludePvP", "Exclude PvP quests" },
     { "excludePetBattle", "Exclude pet battle quests" },
     { "excludeProfession", "Exclude profession quests" },
-    { "excludeElite", "Exclude elite / world boss quests" },
+    { "excludeElite", "Exclude elite quests" },
+    { "excludeWorldBoss", "Exclude world bosses (group content)" },
     { "excludeDungeon", "Exclude dungeon / raid quests" },
     { "includeSpecialAssignments", "Include Special Assignments (weekly cache, even without gold)" },
 }
@@ -1384,13 +1431,13 @@ local function BuildOptionsPanel(parent)
         fs:SetText(label)
         edits[key] = eb
         labels[key] = { fs = fs, text = label }
-        y = y - 24
+        y = y - 22
     end
 
     heading("Time estimates")
     for _, opt in ipairs(NUMERIC_OPTIONS) do numberRow(opt[1], opt[2]) end
 
-    y = y - 6
+    y = y - 4
     heading("Quest filters")
     -- the minimum-gold threshold decides which quests count: a filter
     numberRow("minGold", "Minimum gold per quest (g)")
@@ -1407,10 +1454,10 @@ local function BuildOptionsPanel(parent)
         fs:SetPoint("LEFT", cb, "RIGHT", 4, 0)
         fs:SetText(label)
         checks[key] = cb
-        y = y - 22
+        y = y - 21
     end
 
-    y = y - 6
+    y = y - 4
     heading("Measured times")
     local mcb = skin("check", CreateFrame("CheckButton", nil, p, "UICheckButtonTemplate"))
     mcb:SetSize(24, 24)

@@ -386,6 +386,38 @@ ns:RegisterCallback("LOGIN", function()
 end)
 
 ---------------------------------------------------------------------------
+-- Expiry warning while playing: once per quest per session, when one of
+-- this character's planned quests is about to expire (expiryWarnMinutes).
+---------------------------------------------------------------------------
+local warned = {}
+local function ExpiryCheck()
+    if not (ns.db and ns.charKey and ns.Planner) then return end
+    local mins = ns.Planner.GetSettings(ns.db).expiryWarnMinutes or 0
+    if mins <= 0 then return end
+    local now = ns.now()
+    for _, q in ipairs(ns.Planner.ExpiringFor(ns.GetPlan(), ns.charKey, now, mins * 60)) do
+        if not warned[q.questID] then
+            warned[q.questID] = true
+            local msg = string.format("%s (%s, %s) expires in %s",
+                tostring(q.title), tostring(q.zone or "?"), ns.Planner.RewardText(q),
+                ns.FormatTimeLeft(q.expiresAt - now))
+            ns.print("|cffff5050Expiring soon:|r " .. msg)
+            if UIErrorsFrame and UIErrorsFrame.AddMessage then
+                pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, "Gold WQ: " .. msg, 1, 0.31, 0.31)
+            end
+            if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then
+                pcall(PlaySound, SOUNDKIT.RAID_WARNING)
+            end
+        end
+    end
+end
+ns.ExpiryCheck = ExpiryCheck
+
+ns:RegisterCallback("LOGIN", function()
+    if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(60, ExpiryCheck) end
+end)
+
+---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
 local frame = CreateFrame("Frame")
@@ -474,6 +506,15 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
     elseif cmd == "debug" then
         if ns.Scanner then ns.Scanner.Debug() end
         if ns.ShowLog then ns.ShowLog() end
+    elseif cmd == "warn" or cmd:match("^warn%s") then
+        local n = tonumber(cmd:match("^warn%s+(%d+)"))
+        if ns.db and ns.db.settings then
+            if n then ns.db.settings.expiryWarnMinutes = n end
+            local cur = ns.Planner.GetSettings(ns.db).expiryWarnMinutes
+            ns.print(cur > 0 and string.format("Expiry warning: %d min before this character's quests expire.", cur)
+                or "Expiry warning: off.")
+            if not n then print("  /gwq warn <minutes> to change, /gwq warn 0 to turn off") end
+        end
     elseif cmd == "alert" then
         local s = ns.db and ns.db.settings
         if s then
@@ -494,6 +535,7 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
         print("  /gwq debug - log every quest on the Midnight maps and why it's kept or skipped, then show the log")
         print("  /gwq log - show the debug log to copy (/gwq log clear empties it)")
         print("  /gwq alert - turn the login reminder for urgent quests on/off")
+        print("  /gwq warn <minutes> - warn when this character's quests expire within that (0 = off)")
         print("  /gwq help - this list")
     end
 end

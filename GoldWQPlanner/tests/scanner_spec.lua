@@ -191,9 +191,12 @@ current = "B-R"
 Scan("test")
 check(not (db.chars["B-R"].completed or {})[-7001], "alt seeing the locked POI hasn't completed it")
 world.pois = { [MAP] = { [7002] = { name = "Some Flight Point", atlasName = "taxinode" } } }
+current = "Quick-R"
+Scan("test")   -- a quick scan: "not seen" could mean "not looked at"
+check(not (db.chars["Quick-R"].completed or {})[-7001], "quick scan doesn't infer completion from visibility")
 current = "Done-R"
-Scan("test")
-check(db.chars["Done-R"].completed[-7001] ~= nil, "alt seeing no POI and no quest has completed it")
+Scan("manual") -- a full scan
+check(db.chars["Done-R"].completed[-7001] ~= nil, "alt seeing no POI and no quest has completed it (full scan)")
 -- an alt with the SA's quest ID flagged completed is done, even if the POI
 -- were still visible
 world.pois = {
