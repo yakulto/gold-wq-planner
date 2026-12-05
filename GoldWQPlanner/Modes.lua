@@ -259,7 +259,7 @@ local function CreateMini()
     f.resetText:SetTextColor(0.6, 0.8, 1)
 
     -- controls row (y -44): mode toggle | Scan | padlock
-    local modes = H.CreateModeToggle(f)
+    local modes = H.CreateModeToggle(f, "mini")
     modes:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -44)
 
     local lock = CreateFrame("Button", nil, f)
@@ -401,6 +401,7 @@ local function MicroTooltip(self)
     local reset = ns.ResetText()
     if reset then GameTooltip:AddLine(reset, 0.6, 0.8, 1) end
     GameTooltip:AddLine("Left-click: switch to Mini. Right-click: switch to Full. (Click \"Micro\" there to come back.)", 0.7, 0.7, 0.7)
+    GameTooltip:AddLine("Shift-click: quick look at Mini / Full; the bar stays.", 0.7, 0.7, 0.7)
     GameTooltip:Show()
 end
 
@@ -453,9 +454,16 @@ local function CreateMicro()
             return
         end
         GameTooltip:Hide()
-        -- switch the mode: left-click -> Mini, right-click -> Full; the bar
-        -- hides (the "Micro" toggle in those windows brings it back)
-        if ns.UI then ns.UI.SetMode(button == "RightButton" and "full" or "mini") end
+        local target = button == "RightButton" and "full" or "mini"
+        if not ns.UI then return end
+        if IsShiftKeyDown() and ns.UI.QuickLook then
+            -- quick look: the window opens, the bar stays, the mode stays Micro
+            ns.UI.QuickLook(target)
+        else
+            -- switch the mode; the bar hides (the "Micro" toggle in those
+            -- windows brings it back)
+            ns.UI.SetMode(target)
+        end
     end)
     f:SetScript("OnEnter", function(self) pcall(MicroTooltip, self) end)
     f:SetScript("OnLeave", function() GameTooltip:Hide() end)

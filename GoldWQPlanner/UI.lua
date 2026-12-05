@@ -1520,20 +1520,24 @@ function UI.GetMode()
     return "full"
 end
 
+-- Each toggle underlines the window it sits in ("you are here"), so a
+-- quick look at Mini from Micro mode still shows "Mini".
 local function UpdateModeToggles()
     local cur = UI.GetMode()
     for _, t in ipairs(modeToggles) do
+        local here = t.own or cur
         for _, b in ipairs(t.buttons) do
-            if b.mode == cur then b:LockHighlight() else b:UnlockHighlight() end
-            b.underline:SetShown(b.mode == cur)
+            if b.mode == here then b:LockHighlight() else b:UnlockHighlight() end
+            b.underline:SetShown(b.mode == here)
         end
     end
 end
 
 -- Three compact buttons (Full / Mini / Micro); 124 x 18. Anchor the result.
 local MODE_BTN_W, MODE_BTN_GAP = 40, 2
-local function CreateModeToggle(parent)
+local function CreateModeToggle(parent, ownMode)
     local t = CreateFrame("Frame", nil, parent)
+    t.own = ownMode
     t:SetSize(#MODE_LABELS * MODE_BTN_W + (#MODE_LABELS - 1) * MODE_BTN_GAP, 18)
     t.buttons = {}
     for i, def in ipairs(MODE_LABELS) do
@@ -1656,7 +1660,7 @@ local function CreateMainFrame()
     ApplyLock()
 
     -- display mode toggle, left of "Scan now" (x 458..582; tabs end at 390)
-    local modes = CreateModeToggle(frame)
+    local modes = CreateModeToggle(frame, "full")
     modes:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -138, -32)
 
     -- tabs
@@ -1744,6 +1748,24 @@ function UI.SetMode(mode)
         ns.Modes.Show(mode)
     end
     UpdateModeToggles()
+end
+
+-- Shift-click on the Micro bar: open Full or Mini for a quick look without
+-- changing the mode; the bar stays. Closing the window leaves the bar.
+function UI.QuickLook(mode)
+    if not (ns.db and ns.Modes) then return end
+    if InCombatLockdown() then
+        ns.print("The window is unavailable during combat.")
+        return
+    end
+    if mode == "full" then
+        if ns.Modes.IsShown("mini") then ns.Modes.HideAll("micro") end
+        CreateMainFrame()
+        frame:Show()
+    elseif mode == "mini" then
+        UI.HideFull()
+        ns.Modes.Show("mini")
+    end
 end
 
 -- After /gwq reset wiped the saved data: back to Full, unlocked, toggles
