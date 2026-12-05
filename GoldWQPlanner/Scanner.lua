@@ -56,6 +56,7 @@ local LOCK_GRACE = 300
 
 local lastScan = 0 -- GetTime() of last scan
 local instanceSkipLogged = false -- "skipped: inside instance" logged for this stay
+local lastSALogged = {}  -- charKey -> { [SA key] = count last written to the log }
 
 -- Lighter scans: most of the ~118 Midnight maps (dungeons, delves, crypts)
 -- never have world quests. A full scan (login, manual, zone change, every
@@ -594,10 +595,17 @@ function Scanner.Scan(reason, manual)
                     end
                 end
             end
+            -- log only changes (every scan repeating every count flooded the
+            -- 500-line log within a couple of hours)
+            lastSALogged[ns.charKey or ""] = lastSALogged[ns.charKey or ""] or {}
+            local seenLog = lastSALogged[ns.charKey or ""]
             for key, n in pairs(char.saNeed) do
-                local q = ns.db.quests[key]
-                Log("SA %s: %s", tostring(q and q.title or key),
-                    n == 0 and "unlocked on this character" or (n .. " more world quests to unlock"))
+                if seenLog[key] ~= n then
+                    seenLog[key] = n
+                    local q = ns.db.quests[key]
+                    Log("SA %s: %s", tostring(q and q.title or key),
+                        n == 0 and "unlocked on this character" or (n .. " more world quests to unlock"))
+                end
             end
         end
     end
