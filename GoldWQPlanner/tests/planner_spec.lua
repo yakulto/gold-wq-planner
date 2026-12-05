@@ -782,6 +782,38 @@ do
     eq(coiled, 1, "The Coiled Isle is one run, not two")
 end
 
+-- 14n3. regression: the plan shows the real SA quest (stored by an alt
+--       that unlocked it) while this alt's count is saved under the locked
+--       map-icon copy -> the count is still used (seen in-game: +2 vs +1)
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    local title = "Special Assignment: Wraith Wrath"
+    addQuest(db, 95918, { gold = 0, special = true, mapID = 2512, zone = "The Coiled Isle", title = title })
+    local poi = addQuest(db, -8927, { gold = 0, special = true, mapID = 2512, zone = "The Coiled Isle", title = title })
+    poi.poi = true
+    addQuest(db, 97128, { gold = 983, mapID = 2512, zone = "The Coiled Isle" })   -- one other quest in the run
+    db.chars["A-R"].saNeed = { [-8927] = 2 }   -- tooltip: 2 more needed
+    local plan = P.Build(db, NOW)
+    local saRow
+    for _, b in ipairs(plan.steps[1].bundles) do
+        for _, q in ipairs(b.quests) do if q.special then saRow = q end end
+    end
+    eq(saRow and saRow.questID, 95918, "plan uses the real SA quest record")
+    eq(saRow and saRow.unlockNeed, 1, "count from the map-icon copy: 2 needed - 1 in the run = +1")
+    eq(saRow and saRow.unlockRemaining, 2, "the game's own count kept for the tooltip")
+
+    -- the in-game case: game says 1 more, the run already has the boss -> 0 extra
+    db.chars["A-R"].saNeed = { [-8927] = 1 }
+    plan = P.Build(db, NOW)
+    for _, b in ipairs(plan.steps[1].bundles) do
+        for _, q in ipairs(b.quests) do if q.special then saRow = q end end
+    end
+    eq(saRow.unlockNeed, nil, "1 needed, covered by the boss in the run: no +N note")
+    eq(saRow.unlockRemaining, 1, "tooltip still knows the game says 1")
+    eq(plan.steps[1].bundles[1].unlockExtra, nil, "no extra unlock quests added to the time")
+end
+
 -- 14o. the rest of an urgent quest's zone comes right after Step 0, with
 --      no second flight; that alt's other zones come after it
 do

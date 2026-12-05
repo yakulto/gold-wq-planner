@@ -722,6 +722,18 @@ function Planner.Build(db, now)
         b.quests = Planner.OrderByRoute(b.quests)
     end
 
+    -- every stored copy of each Special Assignment, by title (the locked
+    -- map-icon record and the real quest record): an alt's unlock count may
+    -- be saved under either
+    local saCopies = {}
+    for key, rec in pairs(db.quests or {}) do
+        if type(rec) == "table" and rec.special and rec.title then
+            local t = saCopies[rec.title]
+            if not t then t = {}; saCopies[rec.title] = t end
+            t[#t + 1] = key
+        end
+    end
+
     -- Special Assignments unlock per character after SA_UNLOCK world quests in
     -- their zone: put them last in the run, and if the run plus the alt's
     -- earlier completions in that zone are short, add extra (non-gold) WQs.
@@ -746,9 +758,18 @@ function Planner.Build(db, now)
             local saNeed = b.alt.char.saNeed
             for _, q in ipairs(b.quests) do
                 local n = q.special and saNeed and saNeed[q.questID]
+                if n == nil and q.special and saNeed then
+                    -- the plan may show the real quest (an alt that unlocked
+                    -- it stored it) while this alt's count was read from the
+                    -- locked map icon's copy: same Special Assignment, by title
+                    for _, key in ipairs(saCopies[q.title or ""] or {}) do
+                        if saNeed[key] ~= nil then n = saNeed[key]; break end
+                    end
+                end
                 if type(n) == "number" then
                     -- others = this run's quests in the zone + its Step 0 ones
                     need = n - others
+                    b.unlockRemaining = n > 0 and n or nil -- the game's own number
                     break
                 end
             end
@@ -762,6 +783,8 @@ function Planner.Build(db, now)
             for _, q in ipairs(b.quests) do
                 if q.special then
                     q.unlockNeed = need > 0 and need or nil
+                    -- known from the map tooltip: the game's count, shown as is
+                    q.unlockRemaining = b.unlockRemaining
                     sa[#sa + 1] = q
                 else
                     normal[#normal + 1] = q

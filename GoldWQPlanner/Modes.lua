@@ -156,10 +156,7 @@ local function UpdateMiniRow(r, d)
     end
     local q = d.q
     local now = ns.now()
-    local title = H.DisplayTitle(q)
-    if q.unlockNeed then
-        title = title .. string.format("  |cffff9933+%d to unlock|r", q.unlockNeed)
-    end
+    local title = H.DisplayTitle(q) .. H.UnlockNote(q)
     r.c1:SetText(title)
     r.c2:SetText(ns.Planner.RewardText(q))
     r.c3:SetText(ns.FormatTimeLeft((q.expiresAt or now) - now))
@@ -169,10 +166,8 @@ local function UpdateMiniRow(r, d)
         SetColor(r.c1, COLOR_RED); SetColor(r.c3, COLOR_RED)
     end
     local lines = {}
-    if q.special and q.unlockNeed then
-        lines[#lines + 1] = string.format("Complete %d more world quests in %s to unlock.",
-            q.unlockNeed, tostring(b.zone or "?"))
-    end
+    local ut = H.UnlockTip(q, b.zone)
+    if ut then lines[#lines + 1] = ut end
     lines[#lines + 1] = "Click to set a map waypoint."
     lines[#lines + 1] = H.TimeHint(q.questID, q.timeSource)
     r.tip = { q.title or "", table.concat(lines, "\n") }

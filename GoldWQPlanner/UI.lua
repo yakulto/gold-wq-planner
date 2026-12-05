@@ -145,6 +145,36 @@ StaticPopupDialogs["GOLDWQPLANNER_FORGET_ALT"] = {
 local SA_PREFIX = "Special Assignment: "
 
 -- Shortened title for Special Assignments (q.title itself is never changed).
+-- Special Assignment unlock note on a quest row: only the EXTRA world
+-- quests needed beyond the ones already in this run (e.g. the game says 1
+-- more, the run has a world boss there -> no note). The game's own count
+-- is in the tooltip (UnlockTip).
+local function UnlockNote(q)
+    if q.special and q.unlockNeed then
+        return string.format("  |cffff9933+%d to unlock|r", q.unlockNeed)
+    end
+    return ""
+end
+
+-- Matching tooltip line (nil when nothing is needed).
+local function UnlockTip(q, zone)
+    if not q.special then return nil end
+    zone = tostring(zone or "the zone")
+    if q.unlockRemaining then
+        if q.unlockNeed then
+            return string.format("Complete %d more world %s in %s to unlock. This run covers %d; do %d more (any world quest there).",
+                q.unlockRemaining, q.unlockRemaining == 1 and "quest" or "quests", zone,
+                q.unlockRemaining - q.unlockNeed, q.unlockNeed)
+        end
+        return string.format("Complete %d more world %s in %s to unlock. The quests before it in this run cover that.",
+            q.unlockRemaining, q.unlockRemaining == 1 and "quest" or "quests", zone)
+    elseif q.unlockNeed then
+        return string.format("Estimated: about %d more world %s in %s to unlock (log in on this alt for the exact count).",
+            q.unlockNeed, q.unlockNeed == 1 and "quest" or "quests", zone)
+    end
+    return nil
+end
+
 local function DisplayTitle(q)
     local t = q.title or ""
     if q.special then
@@ -465,6 +495,8 @@ end
 
 -- Shared with Modes.lua (Mini / Micro frames).
 ns.UIH = {
+    UnlockNote = UnlockNote,
+    UnlockTip = UnlockTip,
     skin = skin,
     ClassColored = ClassColored,
     SetColor = SetColor,
@@ -571,7 +603,8 @@ local function BuildUrgentQuests(urgentSteps)
                         questID = q.questID, title = q.title, zone = b.zone, subzone = q.subzone,
                         gold = q.gold,
                         expiresAt = q.expiresAt, special = q.special, mapID = q.mapID,
-                        x = q.x, y = q.y, unlockNeed = q.unlockNeed, alts = {}, total = 0,
+                        x = q.x, y = q.y, unlockNeed = q.unlockNeed,
+                        unlockRemaining = q.unlockRemaining, alts = {}, total = 0,
                     }
                     byId[q.questID] = e
                     list[#list + 1] = e
@@ -707,9 +740,8 @@ local function UpdatePlanRow(r, d)
             lines[#lines + 1] = string.format("|cffff5050%d %s past your daily budget: will expire unfinished.|r",
                 uq.lateCount, uq.lateCount == 1 and "alt is" or "alts are")
         end
-        if uq.special and uq.unlockNeed then
-            lines[#lines + 1] = string.format("Complete %d more world quests in %s to unlock.",
-                uq.unlockNeed, tostring(uq.zone or "?"))
+        if UnlockTip(uq, uq.zone) then
+            lines[#lines + 1] = UnlockTip(uq, uq.zone)
         end
         lines[#lines + 1] = table.concat(names, ", ")
         lines[#lines + 1] = TimeHint(uq.questID, uq.alts[1] and uq.alts[1].timeSource)
@@ -801,10 +833,7 @@ local function UpdatePlanRow(r, d)
         end
     else
         local q = d.quest
-        local title = DisplayTitle(q)
-        if q.unlockNeed then
-            title = title .. string.format("  |cffff9933+%d to unlock|r", q.unlockNeed)
-        end
+        local title = DisplayTitle(q) .. UnlockNote(q)
         if q.subzone then
             title = title .. "  |cffaaaaaa" .. DOT .. " " .. q.subzone .. "|r"
         end
@@ -837,10 +866,8 @@ local function UpdatePlanRow(r, d)
             SetColor(r.c1, COLOR_RED); SetColor(r.c4, COLOR_RED)
         end
         local lines = {}
-        if q.special and q.unlockNeed then
-            lines[#lines + 1] = string.format("Complete %d more world quests in %s to unlock.",
-                q.unlockNeed, tostring(b.zone or "?"))
-        end
+        local ut = UnlockTip(q, b.zone)
+        if ut then lines[#lines + 1] = ut end
         if own then
             lines[#lines + 1] = "Click to set a map waypoint."
             r.onClick = function() SetWaypoint(q) end
