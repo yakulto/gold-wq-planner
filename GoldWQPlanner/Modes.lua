@@ -154,7 +154,13 @@ local function UpdateMiniRow(r, d)
     if d.kind == "zone" then
         local label = tostring(b.zone or "?")
         if d.urgent then label = "|cffff5050Urgent|r " .. DOT .. " " .. label end
-        if b.later then label = label .. "  (later)" end
+        if b.later then
+            label = label .. "  (later)"
+        elseif b.hereNow then
+            label = label .. "  |cff55ff55(you're here)|r"
+        elseif b.followsUrgent then
+            label = label .. "  |cff88ccff(after Step 0)|r"
+        end
         r.c1:SetWidth(274)
         r.c1:SetText(label)
         SetColor(r.c1, b.later and COLOR_GREY or COLOR_GOLD)
