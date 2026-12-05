@@ -465,7 +465,11 @@ end
 
 ---------------------------------------------------------------------------
 -- Measured quest times
---   db.timing.quests[id] = { n, avg }  seconds from pickup to turn-in
+--   db.timing.quests[id] = { n, avg, best, worst, last, lastAt, lastChar }
+--                          seconds in the quest area until turn-in; avg is
+--                          normalised to an average-speed alt, best / worst /
+--                          last are the raw runs (lastAt = time(), lastChar =
+--                          the alt that did the last run)
 --   db.timing.overall    = { n, avg }  same, over all timed quests
 --   db.timing.gap        = { n, avg }  seconds between a turn-in and the next pickup
 --   char.timing          = { n, ratio } alt's time / quest average (>1 = slower)
@@ -515,7 +519,7 @@ Planner.SpeedFactor = SpeedFactor
 -- normalised to an "average-speed alt" (secs / alt factor), so a slow alt's
 -- runs don't make the quest look long for everyone, and the alt's factor is
 -- applied exactly once in QuestMinutes. Returns true if the sample was used.
-function Planner.RecordSample(db, charKey, questID, secs)
+function Planner.RecordSample(db, charKey, questID, secs, when)
     if type(secs) ~= "number" or secs < SAMPLE_MIN or secs > SAMPLE_MAX then return false end
     local T = Timing(db)
     local qs = T.quests[questID]
@@ -534,6 +538,9 @@ function Planner.RecordSample(db, charKey, questID, secs)
     end
     if not qs then qs = { n = 0 }; T.quests[questID] = qs end
     AddSample(qs, norm)
+    qs.best = math.min(qs.best or secs, secs)
+    qs.worst = math.max(qs.worst or secs, secs)
+    qs.last, qs.lastAt, qs.lastChar = secs, when, charKey
     AddSample(T.overall, norm)
     return true
 end

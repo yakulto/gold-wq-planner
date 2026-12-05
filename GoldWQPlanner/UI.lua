@@ -388,7 +388,7 @@ local function CreateColumnRow(parent)
         if self.tip then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetText(self.tip[1], 1, 1, 1)
-            if self.tip[2] then GameTooltip:AddLine(self.tip[2], 0.8, 0.8, 0.8, true) end
+            for i = 2, #self.tip do GameTooltip:AddLine(self.tip[i], 0.8, 0.8, 0.8, true) end
             GameTooltip:Show()
         end
     end)
@@ -1123,13 +1123,13 @@ end
 -- layout (adds "Discovered") without affecting the Plan tab's rows.
 -- { x, width, justify } for c1..c7; header labels below use the same table.
 local QUEST_COLS = {
-    { 4, 196, "LEFT" },    -- Quest
-    { 204, 98, "LEFT" },   -- Zone
-    { 304, 76, "RIGHT" },  -- Reward
-    { 384, 62, "RIGHT" },  -- Time left
-    { 450, 56, "RIGHT" },  -- Avg time
-    { 510, 40, "RIGHT" },  -- Done
-    { 556, 80, "RIGHT" },  -- Discovered
+    { 4, 184, "LEFT" },    -- Quest
+    { 192, 96, "LEFT" },   -- Zone
+    { 292, 76, "RIGHT" },  -- Reward
+    { 372, 62, "RIGHT" },  -- Time left
+    { 438, 78, "RIGHT" },  -- Avg time
+    { 520, 36, "RIGHT" },  -- Done
+    { 560, 80, "RIGHT" },  -- Discovered
 }
 
 local function LayoutQuestRow(r)
@@ -1148,6 +1148,37 @@ local function LayoutQuestRow(r)
     SetColor(r.c7, COLOR_GREY)
 end
 
+local function AltName(key)
+    local c = key and ns.db and ns.db.chars and ns.db.chars[key]
+    return (c and c.name) or (key and key:match("^[^-]+")) or "?"
+end
+
+-- Timing details for a quest: tooltip lines (also printed on click).
+local function QuestTimingLines(questID)
+    local lines = {}
+    local t = ns.db and ns.db.timing and ns.db.timing.quests and ns.db.timing.quests[questID]
+    if t and (t.n or 0) > 0 then
+        lines[#lines + 1] = string.format("Timed %d run%s: average %s (for an average-speed alt)",
+            t.n, t.n == 1 and "" or "s", FormatDuration(t.avg))
+        if t.best and t.worst and t.n > 1 then
+            lines[#lines + 1] = string.format("Fastest %s, slowest %s", FormatDuration(t.best), FormatDuration(t.worst))
+        end
+        if t.last then
+            lines[#lines + 1] = string.format("Last run: %s by %s%s", FormatDuration(t.last),
+                AltName(t.lastChar), t.lastAt and (", " .. ns.FormatAge(t.lastAt)) or "")
+        end
+    else
+        lines[#lines + 1] = "Not timed yet: it's timed from entering the quest area to turn-in."
+    end
+    local mins, source, gapMin = ns.Planner.QuestMinutes(ns.db, ns.charKey, questID)
+    local from = ({ quest = "measured", manual = "your estimate", average = "your measured average",
+        setting = "Options" })[source] or source
+    local walk = (gapMin and gapMin > 0) and string.format(", incl. %s walk", FormatDuration(gapMin * 60)) or ""
+    lines[#lines + 1] = string.format("Planned for %s: %s (%s%s)", AltName(ns.charKey),
+        FormatDuration(mins * 60), from, walk)
+    return lines
+end
+
 local function UpdateQuestRow(r, d)
     ResetColumnRow(r)
     LayoutQuestRow(r)
@@ -1163,20 +1194,34 @@ local function UpdateQuestRow(r, d)
     local t = ns.db and ns.db.timing and ns.db.timing.quests and ns.db.timing.quests[d.id]
     local man = ns.db and ns.db.manualMinutes and ns.db.manualMinutes[d.id]
     if t and (t.n or 0) > 0 then
-        r.c5:SetText(FormatDuration(t.avg))
+        -- measured: average and number of timed runs
+        r.c5:SetText(string.format("%s (%d)", FormatDuration(t.avg), t.n))
     elseif man then
         -- no measurement yet: show the user's own estimate
         r.c5:SetText(man .. "m (you)")
         SetColor(r.c5, COLOR_GOLD)
     else
-        r.c5:SetText(FormatDuration(nil))
+        -- not timed: the estimate the plan uses, marked like the Plan tab
+        -- (* = from Options, ~ = your overall measured average)
+        local mins, source = ns.Planner.QuestMinutes(ns.db, ns.charKey, d.id)
+        r.c5:SetText(source == "setting" and (FormatDuration(mins * 60) .. "*")
+            or ("~" .. FormatDuration(mins * 60)))
+        SetColor(r.c5, COLOR_GREY)
     end
     r.c6:SetText(d.done .. "/" .. d.eligible)
     if d.urgent then
         SetColor(r.c1, COLOR_RED); SetColor(r.c4, COLOR_RED)
     end
-    r.tip = { q.title or ("Quest " .. d.id), TimeHint(d.id, (t and (t.n or 0) > 0) and "quest" or nil) }
+    local title = q.title or ("Quest " .. d.id)
+    local timing = QuestTimingLines(d.id)
+    r.tip = { title }
+    for _, l in ipairs(timing) do r.tip[#r.tip + 1] = l end
+    r.tip[#r.tip + 1] = TimeHint(d.id, (t and (t.n or 0) > 0) and "quest" or nil) .. " Click to print these details."
     r.onShiftClick = AskMinutes(d.id, q.title)
+    r.onClick = function()
+        print("|cffffd100Gold WQ Planner|r: " .. title)
+        for _, l in ipairs(timing) do print("  " .. l) end
+    end
 end
 
 local function BuildQuestsPanel(parent)

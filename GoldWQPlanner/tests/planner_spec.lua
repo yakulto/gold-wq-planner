@@ -1021,5 +1021,16 @@ do
     check(#empty == 4 and empty[1].left == 3, "progress: empty db")
 end
 
+-- RecordSample keeps fastest / slowest / last run (raw seconds) per quest
+do
+    local db = { chars = { ["A-R"] = {}, ["B-R"] = {} } }
+    P.RecordSample(db, "A-R", 7, 120, 1000)
+    P.RecordSample(db, "B-R", 7, 90, 2000)
+    P.RecordSample(db, "A-R", 7, 150, 3000)
+    local q = db.timing.quests[7]
+    check(q.n == 3 and q.best == 90 and q.worst == 150, "best / worst kept")
+    check(q.last == 150 and q.lastAt == 3000 and q.lastChar == "A-R", "last run kept")
+end
+
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -129,7 +129,7 @@ local function OnTurnedIn(questID)
         if ns.Log then ns.Log("timing %d: not timed (already active at login/reload/loading screen)", questID) end
         return
     end
-    local used = ns.Planner.RecordSample(ns.db, ns.charKey, questID, t.acc)
+    local used = ns.Planner.RecordSample(ns.db, ns.charKey, questID, t.acc, ns.now and ns.now() or nil)
     if ns.Log then
         local function s(v) return v and (math.floor(v + 0.5) .. "s") or "-" end
         ns.Log("timing %d: %ds in area, gap %s, zone travel %s, login %s -> %s", questID,
