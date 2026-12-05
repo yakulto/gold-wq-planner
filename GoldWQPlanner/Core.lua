@@ -198,6 +198,27 @@ function api.IsTaskActive(questID)
     return false
 end
 
+-- True if the quest's objectives are already partly done (kills counted,
+-- progress bar above 0%): picked up again after a disconnect, /reload or
+-- logout away from the area. Unknown / not loaded yet counts as no progress.
+function api.QuestHasProgress(questID)
+    if C_QuestLog and C_QuestLog.GetQuestObjectives then
+        local ok, objs = pcall(C_QuestLog.GetQuestObjectives, questID)
+        if ok and type(objs) == "table" then
+            for _, o in ipairs(objs) do
+                if type(o) == "table" and ((tonumber(o.numFulfilled) or 0) > 0 or o.finished) then
+                    return true
+                end
+            end
+        end
+    end
+    if GetQuestProgressBarPercent then
+        local ok, pct = pcall(GetQuestProgressBarPercent, questID)
+        if ok and (tonumber(pct) or 0) > 0 then return true end
+    end
+    return false
+end
+
 function api.HaveRewardData(questID)
     if HaveQuestRewardData then
         local ok, res = pcall(HaveQuestRewardData, questID)

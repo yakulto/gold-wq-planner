@@ -211,6 +211,21 @@ do
     ns.Fire = oldFire
 end
 
+-- 8g. quest already partly done when timing starts (back after a disconnect
+--     away from the area): not timed, even with an accept event
+do
+    local progress = { [80] = true }
+    ns.api.QuestHasProgress = function(id) return progress[id] == true end
+    ns.db.quests[80], ns.db.quests[81] = {}, {}
+    clock = 12000; enter(80)              -- enter() also fires QUEST_ACCEPTED
+    clock = 12100; turnIn(80)
+    check(T().quests[80] == nil, "quest with progress at start is not timed")
+    clock = 12200; enter(81)              -- no progress: timed as usual
+    clock = 12300; turnIn(81)
+    check(near(avg(81), 100), "quest without progress still timed")
+    ns.api.QuestHasProgress = nil
+end
+
 -- 9. Reset wipes everything
 ns.db.chars["A-R"].timing = { n = 3, ratio = 1 }
 ns.Timing.Reset()

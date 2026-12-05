@@ -136,7 +136,7 @@ local function Create()
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText("Quest timer", 1, 1, 1)
         GameTooltip:AddLine("Time in the quest area, pausing while you're outside it. "
-            .. "Quests already active at a loading screen aren't timed.", 0.8, 0.8, 0.8, true)
+            .. "Quests already active at a loading screen, or already partly done (half done) when you come back to them, aren't timed.", 0.8, 0.8, 0.8, true)
         GameTooltip:AddLine("Drag to move (unlock first). /gwq timer turns it off.", 0.6, 0.6, 0.6, true)
         GameTooltip:Show()
     end)
@@ -178,7 +178,7 @@ function Timer.Refresh()
         if e.tainted then
             r.name:SetTextColor(0.6, 0.6, 0.6)
             r.time:SetTextColor(0.6, 0.6, 0.6)
-            r.time:SetText("not timed")
+            r.time:SetText(e.progress and "not timed (half done)" or "not timed")
         elseif not e.running then
             r.name:SetTextColor(0.6, 0.6, 0.6)
             r.time:SetTextColor(0.6, 0.6, 0.6)

@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- A quest picked up again after a disconnect, `/reload` or logout away from its area was timed from the return only, recording a too-short run. Quests whose objectives are already partly done when timing starts are no longer timed.
 - **Quest timing used the wrong "in the area" check**: `C_TaskQuest.IsActive` is true for any available world quest, so every gold quest counted as running from login (never timed, and it stole time from quests that were). It now uses the quest log: world quests are only in it while you're in their area.
 - Normal world quests were never timed: they don't reliably send a "quest accepted" event when you enter the area, so every one was treated as "already active at a loading screen". Now only quests active when the loading screen ends are skipped.
 

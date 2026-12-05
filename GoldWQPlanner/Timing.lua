@@ -77,8 +77,14 @@ local function Update(id, active, now)
             -- that turns active later counts as started now.
             local atEnter = not enteredAt or (now - enteredAt) < ENTER_GRACE
             t = { acc = 0, tainted = atEnter and not accepted[id] }
+            -- Already partly done (picked up again after a disconnect, /reload
+            -- or logout away from the area): only the rest would be timed.
+            if api.QuestHasProgress and api.QuestHasProgress(id) then
+                t.tainted, t.progress = true, true
+            end
             if ns.Log then
-                ns.Log("timing %d: started%s", id, t.tainted and " (already active, won't be timed)" or "")
+                ns.Log("timing %d: started%s", id, t.progress and " (already partly done, won't be timed)"
+                    or t.tainted and " (already active, won't be timed)" or "")
             end
             if not AnyRunning() then
                 if lastTurnIn then
@@ -133,7 +139,10 @@ local function OnTurnedIn(questID)
     lastTurnInZone = ZoneOf(questID)
     if not t then return end
     if t.tainted then
-        if ns.Log then ns.Log("timing %d: not timed (already active at login/reload/loading screen)", questID) end
+        if ns.Log then
+            ns.Log("timing %d: not timed (%s)", questID, t.progress and "already partly done when timing started"
+                or "already active at login/reload/loading screen")
+        end
         ns:Fire("TIMING_RESULT", questID, t.acc, "untimed")
         return
     end
@@ -169,6 +178,7 @@ function Timing.Snapshot()
             secs = t.acc + (t.running and pending or 0),
             running = t.running and true or false,
             tainted = t.tainted and true or false,
+            progress = t.progress and true or false, -- tainted because already partly done
             pausedFor = (not t.running and t.pausedAt) and (now - t.pausedAt) or nil,
         }
     end
@@ -224,7 +234,7 @@ f:SetScript("OnEvent", function(_, event, arg1, arg2)
                 end
                 -- a log update may have seen it active a moment before this event
                 local t = track[id]
-                if t and t.tainted and t.acc < 5 then t.tainted = false end
+                if t and t.tainted and not t.progress and t.acc < 5 then t.tainted = false end
             end
         end
         Sync()
