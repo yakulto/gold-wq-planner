@@ -234,7 +234,10 @@ f:SetScript("OnEvent", function(_, event, arg1, arg2)
                 end
                 -- a log update may have seen it active a moment before this event
                 local t = track[id]
-                if t and t.tainted and not t.progress and t.acc < 5 then t.tainted = false end
+                if t and t.tainted and not t.progress and t.acc < 5 then
+                    t.tainted = false
+                    if ns.Log then ns.Log("timing %d: picked up just now after all, will be timed", id) end
+                end
             end
         end
         Sync()
