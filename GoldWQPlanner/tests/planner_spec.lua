@@ -670,6 +670,29 @@ do
     eq((P.QuestMinutes(db, "A-R", 1)), 12, "manual applies with measured times off")
 end
 
+-- 14k. measured zone travel and login replace the settings after 3 samples
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addQuest(db, 1, { gold = 100, mapID = 1, zone = "Z1" })
+    local m, measured = P.TravelMinutes(db)
+    check(m == 3 and not measured, "travel: setting until measured")
+    check(not P.RecordZoneTravel(db, 5), "5s zone travel rejected")
+    check(not P.RecordZoneTravel(db, 3600), "1h zone travel rejected (a break)")
+    for _ = 1, 3 do P.RecordZoneTravel(db, 120) end
+    m, measured = P.TravelMinutes(db)
+    check(measured and math.abs(m - 2) < 1e-9, "travel: measured 2 min after 3 samples")
+    for _ = 1, 3 do P.RecordLogin(db, 180) end    -- minus zone avg 120 -> 60s
+    m, measured = P.LoginMinutes(db)
+    check(measured and math.abs(m - 1) < 1e-9, "login: measured, zone travel taken out (1 min)")
+    -- Build uses them: one quest (4) + travel (2) + login (1)
+    local plan = P.Build(db, NOW)
+    eq(plan.steps[1].minutes, 4 + 2 + 1, "plan uses measured travel and login")
+    -- turning measured times off -> settings again
+    db.settings.useMeasuredTimes = false
+    eq(P.Build(db, NOW).steps[1].minutes, 4 + 3 + 2, "measured off -> settings")
+end
+
 -- 14d. FormatMinutes
 eq(P.FormatMinutes(45), "45 min", "minutes under an hour")
 eq(P.FormatMinutes(1003), "16h 43m", "hours and minutes")

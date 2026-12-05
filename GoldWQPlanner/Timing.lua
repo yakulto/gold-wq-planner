@@ -3,9 +3,14 @@
 -- the quest area (C_TaskQuest.IsActive) until turn-in, pausing outside it.
 -- When several quests are active at once, elapsed time is split between them,
 -- so stacking overlapping quests doesn't make an alt look slow.
--- Also measures the travel gap between one turn-in and the start of the next
--- quest that actually gets completed (fly-throughs don't count).
--- Samples go to Planner.RecordSample / RecordGap (moving averages in the DB).
+-- Also measures travel, recorded only when the next quest is completed
+-- (fly-throughs don't count):
+--   gap        last turn-in -> next quest start, same zone
+--   zone       last turn-in -> next quest start, different zone (flights,
+--              portals and loading screens included)
+--   login      entering the world after a login -> first quest start
+-- Samples go to Planner.RecordSample / RecordGap / RecordZoneTravel /
+-- RecordLogin (moving averages in the DB).
 local ADDON, ns = ...
 local Timing = {}
 ns.Timing = Timing
@@ -17,7 +22,15 @@ local track = {}
 local accepted = {}     -- QUEST_ACCEPTED seen for id since entering the world
 local finished = {}     -- turned in this session: never track again
 local lastTurnIn = nil  -- GetTime() of the last turn-in
+local lastTurnInZone = nil -- that quest's zone (mapID)
+local loginAt = nil     -- GetTime() of entering the world after a login,
+                        -- until the first quest starts
 local lastCredit = nil  -- GetTime() of the last time slice handed out
+
+local function ZoneOf(id)
+    local q = ns.db and ns.db.quests and ns.db.quests[id]
+    return q and (q.mapID or q.zone) or nil
+end
 
 -- Hand the time since the last call to the running quests, split evenly.
 local function Credit(now)
@@ -47,7 +60,19 @@ local function Update(id, active, now)
             -- Untainted only if we saw the quest being picked up; a quest that
             -- is simply active (login, /reload, missed event) has an unknown start.
             t = { acc = 0, tainted = not accepted[id] }
-            if lastTurnIn and not AnyRunning() then t.gap = now - lastTurnIn end
+            if not AnyRunning() then
+                if lastTurnIn then
+                    local zone = ZoneOf(id)
+                    if zone and lastTurnInZone and zone ~= lastTurnInZone then
+                        t.zoneGap = now - lastTurnIn
+                    else
+                        t.gap = now - lastTurnIn
+                    end
+                elseif loginAt then
+                    t.loginGap = now - loginAt
+                end
+            end
+            loginAt = nil -- only the first quest after a login measures login
             track[id] = t
         end
         t.running = true
@@ -76,6 +101,7 @@ local function OnTurnedIn(questID)
     local t = track[questID]
     track[questID] = nil
     lastTurnIn = now
+    lastTurnInZone = ZoneOf(questID)
     if not t then return end
     if t.tainted then
         if ns.Log then ns.Log("timing %d: not timed (already active at login/reload/loading screen)", questID) end
@@ -83,10 +109,14 @@ local function OnTurnedIn(questID)
     end
     local used = ns.Planner.RecordSample(ns.db, ns.charKey, questID, t.acc)
     if ns.Log then
-        ns.Log("timing %d: %ds in area, gap %s -> %s", questID, math.floor(t.acc + 0.5),
-            t.gap and (math.floor(t.gap + 0.5) .. "s") or "-", used and "recorded" or "rejected (outlier)")
+        local function s(v) return v and (math.floor(v + 0.5) .. "s") or "-" end
+        ns.Log("timing %d: %ds in area, gap %s, zone travel %s, login %s -> %s", questID,
+            math.floor(t.acc + 0.5), s(t.gap), s(t.zoneGap), s(t.loginGap),
+            used and "recorded" or "rejected (outlier)")
     end
     if used and t.gap then ns.Planner.RecordGap(ns.db, t.gap) end
+    if used and t.zoneGap then ns.Planner.RecordZoneTravel(ns.db, t.zoneGap) end
+    if used and t.loginGap then ns.Planner.RecordLogin(ns.db, t.loginGap) end
     if used then ns:Fire("DATA_UPDATED") end
 end
 
@@ -117,7 +147,13 @@ f:SetScript("OnEvent", function(_, event, arg1, arg2)
             if t.running then t.tainted = true end
         end
         accepted = {}
-        lastTurnIn = nil
+        if arg1 then
+            -- a real login (isInitialLogin): start the login clock
+            lastTurnIn, lastTurnInZone = nil, nil
+            loginAt = GetTime()
+        end
+        -- other loading screens (portals, instances, /reload) keep the last
+        -- turn-in: they're part of travelling to the next zone
         Sync()
     else
         if event == "QUEST_ACCEPTED" then

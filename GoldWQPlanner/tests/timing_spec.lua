@@ -110,6 +110,44 @@ clock = 6030; enter(11)
 clock = 6130; turnIn(11)
 check(T().gap.n == gapN + 1, "pruned quest paused; gap still recorded")
 
+-- 8b. zone-to-zone travel: last turn-in in zone A -> quest start in zone B,
+--     across a loading screen (portal), recorded when the B quest completes
+ns.db.quests[20] = { mapID = 100 }
+ns.db.quests[21] = { mapID = 200 }
+clock = 7000; enter(20)
+clock = 7100; turnIn(20)                -- done in zone 100
+local gapBefore = T().gap.n
+fire("PLAYER_ENTERING_WORLD", false)    -- portal loading screen (not a login)
+clock = 7220; enter(21)                 -- 120s later, zone 200
+clock = 7320; turnIn(21)
+check(T().zone and T().zone.n == 1 and near(T().zone.avg, 120), "zone travel 120s recorded across a portal")
+check(T().gap.n == gapBefore, "zone travel not counted as an in-zone gap")
+
+-- 8c. login: entering the world after a login -> first quest start; later
+--     quests don't count as login
+ns.db.quests[22] = { mapID = 200 }
+ns.db.quests[23] = { mapID = 200 }
+clock = 8000
+fire("PLAYER_ENTERING_WORLD", true)     -- isInitialLogin
+clock = 8090; enter(22)                 -- 90s after login
+clock = 8190; turnIn(22)
+check(T().login and T().login.n == 1 and near(T().login.avg, 90), "login time 90s recorded")
+clock = 8220; enter(23)
+clock = 8320; turnIn(23)
+check(T().login.n == 1, "second quest after login doesn't count as login")
+
+-- 8d. login sample has the trusted zone-travel average taken out
+for _ = 1, 3 do ns.Planner.RecordZoneTravel(ns.db, 60) end
+ns.db.quests[24] = { mapID = 300 }
+clock = 9000
+fire("PLAYER_ENTERING_WORLD", true)
+local zoneAvg = T().zone.avg
+clock = 9000 + 200; enter(24)           -- 200s incl. the first flight
+clock = 9300; turnIn(24)
+local expected = 200 - zoneAvg
+-- moving average over two samples (90 and 200 - zoneAvg)
+check(near(T().login.avg, 90 + (expected - 90) / 2), "login sample minus the zone-travel average")
+
 -- 9. Reset wipes everything
 ns.db.chars["A-R"].timing = { n = 3, ratio = 1 }
 ns.Timing.Reset()

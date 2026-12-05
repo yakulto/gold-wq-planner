@@ -1205,7 +1205,7 @@ local CHECK_OPTIONS = {
 
 local function BuildOptionsPanel(parent)
     local p = CreateFrame("Frame", nil, parent)
-    local edits, checks = {}, {}
+    local edits, checks, labels = {}, {}, {}
     local y = -2
 
     -- gold heading + thin separator; content starts 20px below
@@ -1251,6 +1251,7 @@ local function BuildOptionsPanel(parent)
         fs:SetPoint("LEFT", eb, "RIGHT", 10, 0)
         fs:SetText(label)
         edits[key] = eb
+        labels[key] = { fs = fs, text = label }
         y = y - 24
     end
 
@@ -1306,6 +1307,23 @@ local function BuildOptionsPanel(parent)
             if not eb:HasFocus() then eb:SetText(tostring(s[key])) end
         end
         for key, cb in pairs(checks) do cb:SetChecked(s[key]) end
+        -- travel settings: show the measured value the plan uses instead
+        local measuredFns = {
+            minutesPerZoneTravel = ns.Planner.TravelMinutes,
+            minutesPerLogin = ns.Planner.LoginMinutes,
+        }
+        for key, fn in pairs(measuredFns) do
+            local l = labels[key]
+            if l then
+                local m, measured = fn(ns.db, s)
+                if measured then
+                    l.fs:SetText(l.text .. string.format("  |cff88ccff(measured: %s, used instead)|r",
+                        FormatDuration(m * 60)))
+                else
+                    l.fs:SetText(l.text)
+                end
+            end
+        end
     end
     return p
 end

@@ -368,6 +368,8 @@ end
 local SAMPLE_MIN, SAMPLE_MAX = 15, 45 * 60 -- ignore accidental / AFK samples
 local OUTLIER = 3                          -- reject > 3x a trusted quest average
 local GAP_MIN, GAP_MAX = 5, 5 * 60
+local ZONE_MIN, ZONE_MAX = 10, 15 * 60     -- zone-to-zone travel; longer = a break
+local LOGIN_MAX = 15 * 60                  -- entering the world -> first quest
 local MIN_SAMPLES = 3                      -- before an average is trusted
 local DEFAULT_GAP = 60                     -- seconds, until gaps are measured
 local WINDOW = 10
@@ -435,6 +437,47 @@ function Planner.RecordGap(db, secs)
     if type(secs) ~= "number" or secs < GAP_MIN or secs > GAP_MAX then return false end
     AddSample(Timing(db).gap, secs)
     return true
+end
+
+-- Travel from the last turn-in in one zone to starting a quest in another
+-- (flights, portals and loading screens included).
+function Planner.RecordZoneTravel(db, secs)
+    if type(secs) ~= "number" or secs < ZONE_MIN or secs > ZONE_MAX then return false end
+    local T = Timing(db)
+    T.zone = T.zone or { n = 0 }
+    AddSample(T.zone, secs)
+    return true
+end
+
+-- Entering the world after a login -> starting the first quest. That stretch
+-- also contains the first flight, so the zone-travel average (once trusted)
+-- is taken out, leaving the "getting going" part.
+function Planner.RecordLogin(db, secs)
+    if type(secs) ~= "number" or secs <= 0 or secs > LOGIN_MAX then return false end
+    local T = Timing(db)
+    local z = T.zone
+    if z and (z.n or 0) >= MIN_SAMPLES and z.avg then secs = secs - z.avg end
+    if secs < 0 then secs = 0 end
+    T.login = T.login or { n = 0 }
+    AddSample(T.login, secs)
+    return true
+end
+
+-- Minutes per zone run and per alt login: measured averages once trusted
+-- (and measured times are on), else the Options settings.
+-- Return minutes, measured (bool).
+function Planner.TravelMinutes(db, s)
+    s = s or GetSettings(db)
+    local z = s.useMeasuredTimes and db and db.timing and db.timing.zone
+    if z and (z.n or 0) >= MIN_SAMPLES and z.avg then return z.avg / 60, true end
+    return s.minutesPerZoneTravel, false
+end
+
+function Planner.LoginMinutes(db, s)
+    s = s or GetSettings(db)
+    local l = s.useMeasuredTimes and db and db.timing and db.timing.login
+    if l and (l.n or 0) >= MIN_SAMPLES and l.avg then return l.avg / 60, true end
+    return s.minutesPerLogin, false
 end
 
 -- Estimated minutes for this alt to do this quest, including the walk from
@@ -511,7 +554,9 @@ function Planner.Build(db, now)
     now = now or (ns.now and ns.now()) or 0
     local s = GetSettings(db)
     local urgentSecs = s.urgentHours * 3600
-    local mpq, travel, loginCost = s.minutesPerQuest, s.minutesPerZoneTravel, s.minutesPerLogin
+    local mpq = s.minutesPerQuest
+    local travel = Planner.TravelMinutes(db, s)
+    local loginCost = Planner.LoginMinutes(db, s)
     local budget = s.dailyBudgetMinutes
 
     local alts = EligibleAlts(db, s)

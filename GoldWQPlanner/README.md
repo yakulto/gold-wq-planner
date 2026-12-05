@@ -85,6 +85,9 @@ The addon times every gold world quest you do, on every alt: from entering the q
 - Doing overlapping world quests at the same time splits the shared time between them, so stacking quests doesn't make an alt look slow.
 - An alt's speed is only judged against quests that already have timed runs, and quest averages are stored relative to an average-speed alt, so a slow alt's runs don't inflate the estimate for your other alts.
 - Travel gaps (up to 5 min) are only recorded when the next quest is completed; flying through a quest area doesn't count.
+- **Zone travel** is measured too: from your last turn-in in one zone to starting a quest in another (portals and loading screens included, up to 15 min). After 3 samples it replaces **Minutes of travel per zone**.
+- **Login time** is measured from entering the world after a real login (not `/reload`) to starting your first quest, minus your average zone travel. After 3 samples it replaces **Minutes per alt login**.
+- The Options tab shows "(measured: …, used instead)" next to those two settings once their measurements are in use.
 - Turn it off or reset it on the Options tab.
 
 ## Faction / renown locked quests
