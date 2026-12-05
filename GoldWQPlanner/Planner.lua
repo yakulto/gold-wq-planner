@@ -101,6 +101,53 @@ function Planner.OrderByRoute(quests)
     return out
 end
 
+-- Each quest's full share of its alt's step time: the quest itself plus its
+-- part of the zone travel (bundle) and the login (step), split by quest
+-- minutes. Shares of in-budget bundles add up to step.minutes, so Step 0's
+-- per-quest rows add up to its header. Returns { [questRow] = minutes }.
+function Planner.QuestShares(step)
+    local shares = {}
+    local inB = 0
+    for _, b in ipairs(step.bundles or {}) do
+        if not b.later then inB = inB + (b.minutes or 0) end
+    end
+    local login = max(0, (step.minutes or 0) - inB)
+    for _, b in ipairs(step.bundles or {}) do
+        local qsum = 0
+        for _, q in ipairs(b.quests or {}) do qsum = qsum + max(0, q.minutes or 0) end
+        local bTotal = b.minutes or 0
+        if not b.later and inB > 0 then bTotal = bTotal + login * (b.minutes or 0) / inB end
+        local nq = #(b.quests or {})
+        for _, q in ipairs(b.quests or {}) do
+            local w = qsum > 0 and max(0, q.minutes or 0) / qsum or (nq > 0 and 1 / nq or 0)
+            shares[q] = bTotal * w
+        end
+    end
+    return shares
+end
+
+-- "Today" progress across all alts: gold from gold world quests turned in
+-- since the last daily reset. db.progress = { resetAt, gold, quests }.
+-- resetAt is the server time of the next daily reset when counting began.
+function Planner.Progress(db, now)
+    local p = db and db.progress
+    if type(p) ~= "table" or not p.resetAt or now >= p.resetAt then
+        return 0, 0
+    end
+    return p.gold or 0, p.quests or 0
+end
+
+function Planner.RecordProgress(db, now, nextResetAt, copper)
+    db.progress = db.progress or {}
+    local p = db.progress
+    if not p.resetAt or now >= p.resetAt then
+        p.gold, p.quests = 0, 0
+        p.resetAt = nextResetAt
+    end
+    p.gold = (p.gold or 0) + (copper or 0)
+    p.quests = (p.quests or 0) + 1
+end
+
 -- This alt's Step 0 quests for the login reminder, soonest first:
 -- { {title, zone, gold, special, expiresAt}, ... }
 function Planner.UrgentFor(plan, charKey)
@@ -696,6 +743,14 @@ function Planner.Build(db, now)
         advice[#advice + 1] = string.format(
             "%d gold %s hidden by your filters (%s) - change in Options.",
             hidden, hidden == 1 and "quest" or "quests", table.concat(parts, ", "))
+    end
+    -- quests seen by the last scan whose rewards hadn't loaded yet aren't
+    -- in the plan; say so while it's recent (they join once loaded)
+    local pr = db.pendingRewards
+    if type(pr) == "table" and (pr.count or 0) > 0 and pr.at and (now - pr.at) < 600 then
+        advice[#advice + 1] = string.format(
+            "%d %s still loading rewards - they join the plan once loaded (Scan now retries).",
+            pr.count, pr.count == 1 and "quest is" or "quests are")
     end
     if #cands == 0 and hidden == 0 then
         advice[#advice + 1] = "No gold world quests known yet. Log in and run /gwq scan."

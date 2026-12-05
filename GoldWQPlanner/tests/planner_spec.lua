@@ -574,6 +574,60 @@ do
     eq(#P.UrgentFor(plan, "B-R"), 0, "B already did both urgent quests")
 end
 
+-- 14g. today's progress: counts up, resets after the daily reset
+do
+    local db = newDB()
+    local reset = NOW + 10 * H
+    P.RecordProgress(db, NOW, reset, 1000 * G)
+    P.RecordProgress(db, NOW + H, reset, 500 * G)
+    local g, n = P.Progress(db, NOW + 2 * H)
+    eq(g, 1500 * G, "progress gold adds up")
+    eq(n, 2, "progress quest count")
+    g, n = P.Progress(db, reset + 1)
+    eq(n, 0, "progress reads 0 after the reset")
+    P.RecordProgress(db, reset + 5, reset + 24 * H, 200 * G)
+    g, n = P.Progress(db, reset + 10)
+    eq(g, 200 * G, "new day starts from scratch")
+    eq(n, 1, "new day count")
+end
+
+-- 14h. "still loading rewards" tip while the last scan is recent
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addQuest(db, 1, {})
+    db.pendingRewards = { count = 3, at = NOW - 60 }
+    check(adviceHas(P.Build(db, NOW), "3 quests are still loading rewards"), "loading tip shown")
+    db.pendingRewards = { count = 3, at = NOW - 3600 }
+    check(not adviceHas(P.Build(db, NOW), "still loading"), "old loading info not shown")
+    db.pendingRewards = { count = 0, at = NOW }
+    check(not adviceHas(P.Build(db, NOW), "still loading"), "nothing loading -> no tip")
+end
+
+-- 14i. Step 0 per-quest shares add up to the Step 0 header
+do
+    local db = newDB()
+    for _, k in ipairs({ "A-R", "B-R", "C-R" }) do addChar(db, k, { level = 90 }) end
+    addQuest(db, 1, { gold = 100, hours = 2, mapID = 1, zone = "Z1" })
+    addQuest(db, 2, { gold = 100, hours = 3, mapID = 2, zone = "Z2" })
+    addQuest(db, 3, { gold = 100, hours = 4, mapID = 2, zone = "Z2" })
+    local plan = P.Build(db, NOW)
+    local sum = 0
+    for _, step in ipairs(plan.urgent.steps) do
+        for _, m in pairs(P.QuestShares(step)) do sum = sum + m end
+    end
+    check(math.abs(sum - plan.urgent.minutes) < 1e-6,
+        "quest shares (" .. sum .. ") add up to the Step 0 header (" .. plan.urgent.minutes .. ")")
+    -- one quest, one zone: share = quest + travel + login = 4 + 3 + 2
+    local db2 = newDB()
+    addChar(db2, "A-R", { level = 90 })
+    addQuest(db2, 1, { gold = 100, hours = 2, mapID = 1, zone = "Z1" })
+    local p2 = P.Build(db2, NOW)
+    local only
+    for _, m in pairs(P.QuestShares(p2.urgent.steps[1])) do only = m end
+    eq(only, 9, "single urgent quest share includes travel and login")
+end
+
 -- 14d. FormatMinutes
 eq(P.FormatMinutes(45), "45 min", "minutes under an hour")
 eq(P.FormatMinutes(1003), "16h 43m", "hours and minutes")

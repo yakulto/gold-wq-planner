@@ -145,6 +145,15 @@ function api.GetAreaPOISecondsLeft(poiID)
     return nil
 end
 
+-- Seconds until the daily reset (fallback: 24h).
+function api.GetSecondsUntilDailyReset()
+    if C_DateAndTime and C_DateAndTime.GetSecondsUntilDailyReset then
+        local ok, s = pcall(C_DateAndTime.GetSecondsUntilDailyReset)
+        if ok and type(s) == "number" and s > 0 then return s end
+    end
+    return 86400
+end
+
 -- Seconds until the weekly reset (fallback: 3 days).
 function api.GetSecondsUntilWeeklyReset()
     if C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset then

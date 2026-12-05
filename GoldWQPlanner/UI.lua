@@ -359,6 +359,49 @@ end
 
 local URGENT_KEY = "__urgent" -- collapse key of the Step 0 section
 
+-- "scanned 2d ago" (orange) when an alt's data is older than a day: its
+-- plan may list quests it already did or can't do until it logs in again.
+local STALE_SECONDS = 24 * 3600
+local function StaleText(charKey)
+    local c = ns.db and ns.db.chars and ns.db.chars[charKey]
+    local ls = c and c.lastScan
+    if not ls then return "|cffff9933never scanned|r" end
+    if ns.now() - ls > STALE_SECONDS then
+        return "|cffff9933scanned " .. ns.FormatAge(ls) .. "|r"
+    end
+    return nil
+end
+
+-- TomTom waypoints this addon added (so the next click replaces them)
+local tomtomUIDs = {}
+
+-- Zone run waypoints: with TomTom, one per quest in route order; without
+-- it, Blizzard's single user waypoint on the first quest.
+local function ZoneWaypoints(b)
+    local quests = {}
+    for _, q in ipairs(b.quests or {}) do
+        if q.mapID and q.x and q.y then quests[#quests + 1] = q end
+    end
+    if #quests == 0 then return end
+    local TT = _G.TomTom
+    if TT and TT.AddWaypoint then
+        if TT.RemoveWaypoint then
+            for _, uid in ipairs(tomtomUIDs) do pcall(TT.RemoveWaypoint, TT, uid) end
+        end
+        tomtomUIDs = {}
+        for i, q in ipairs(quests) do
+            local ok, uid = pcall(TT.AddWaypoint, TT, q.mapID, q.x, q.y, {
+                title = string.format("%d. %s", i, tostring(q.title)),
+                persistent = false, minimap = true, world = true,
+            })
+            if ok and uid then tomtomUIDs[#tomtomUIDs + 1] = uid end
+        end
+        ns.print(string.format("TomTom: %d waypoints for %s, in route order.", #tomtomUIDs, tostring(b.zone)))
+    else
+        SetWaypoint(quests[1])
+    end
+end
+
 -- Collapse key for an alt row: regular steps use the charKey (kept from
 -- earlier versions), Step 0 alts get their own key.
 local function AltKey(step)
@@ -390,10 +433,14 @@ local function GetExpandedUrgent()
     return u.expandedUrgent
 end
 
+-- each quest's full share of its alt's Step 0 time (see Planner)
+local function QuestShares(step) return ns.Planner.QuestShares(step) end
+
 -- Step 0 steps are per alt; regroup them per quest.
 local function BuildUrgentQuests(urgentSteps)
     local list, byId = {}, {}
     for _, step in ipairs(urgentSteps or {}) do
+        local shares = QuestShares(step)
         for _, b in ipairs(step.bundles or {}) do
             for _, q in ipairs(b.quests or {}) do
                 local e = byId[q.questID]
@@ -407,9 +454,10 @@ local function BuildUrgentQuests(urgentSteps)
                     list[#list + 1] = e
                 end
                 local late = b.later and true or false
+                local share = shares[q] or q.minutes or 0
                 e.alts[#e.alts + 1] = {
                     charKey = step.charKey, charName = step.charName, class = step.class,
-                    level = step.level, minutes = q.minutes, timeSource = q.timeSource, quest = q,
+                    level = step.level, minutes = share, timeSource = q.timeSource, quest = q,
                     later = late, overBudget = b.overBudget and true or false,
                 }
                 -- totals and the ×k multiplier count only alts within the daily budget
@@ -417,7 +465,7 @@ local function BuildUrgentQuests(urgentSteps)
                     e.lateCount = (e.lateCount or 0) + 1
                 else
                     e.inBudget = (e.inBudget or 0) + 1
-                    e.total = e.total + (type(q.minutes) == "number" and q.minutes or 0)
+                    e.total = e.total + share
                 end
             end
         end
@@ -560,13 +608,14 @@ local function UpdatePlanRow(r, d)
         r.c1:SetText(lead .. ClassColored(a.class, a.charName or "?") ..
             (own and "  |cff55ff55(you)|r" or "") ..
             (a.later and "  |cffff5050(over budget)|r" or ""))
+        r.c2:SetText(StaleText(a.charKey) or "")
         if type(a.minutes) == "number" then
             r.c5:SetText("~" .. max(1, floor(a.minutes + 0.5)) .. "m" ..
                 (a.timeSource == "setting" and "*" or ""))
         end
         if a.later then SetColor(r.c5, COLOR_GREY) end
         if own then
-            r.tip = { d.uq.title or "", "Click to set a map waypoint." }
+            r.tip = { d.uq.title or "", "Time includes flying there and logging in.\nClick to set a map waypoint." }
             r.onClick = function() SetWaypoint(a.quest) end
         else
             r.tip = { d.uq.title or "", "Waypoints can only be set while logged in on " ..
@@ -584,7 +633,8 @@ local function UpdatePlanRow(r, d)
         r.c1:SetWidth(214 - indent)
         r.c1:SetText(d.label .. " " .. DASH .. " " .. ClassColored(step.class, step.charName) ..
             "  |cffaaaaaaLv " .. tostring(step.level) .. "|r" .. you)
-        r.c2:SetText(d.count > 1 and QuestWord(d.count) or "")
+        -- old data beats the count: it's the reason the list may be wrong
+        r.c2:SetText(StaleText(step.charKey) or (d.count > 1 and QuestWord(d.count)) or "")
         SetColor(r.c2, COLOR_GREY)
         r.c3:SetText(GoldOrCache(step.gold, StepHasSpecial(step)))
         r.c5:SetText(MinText(step.minutes))
@@ -612,6 +662,14 @@ local function UpdatePlanRow(r, d)
         r.c5:SetText(MinText(b.minutes))
         if b.later then
             SetColor(r.c1, COLOR_GREY); SetColor(r.c3, COLOR_GREY); SetColor(r.c5, COLOR_GREY)
+        end
+        -- current character: click for this zone run's waypoints
+        if step.charKey == ns.charKey then
+            local TT = _G.TomTom
+            r.tip = { b.zone or "", (TT and TT.AddWaypoint)
+                and "Click to add TomTom waypoints for this zone's quests, in route order."
+                or "Click to set a waypoint on the first quest of this zone's run (install TomTom for one per quest)." }
+            r.onClick = function() ZoneWaypoints(b) end
         end
     else
         local q = d.quest
@@ -783,6 +841,12 @@ local function BuildPlanPanel(parent)
             (nalts == 1 and " alt " or " alts ") .. DOT .. " " .. QuestWord(quests)
         if (totals.goldLater or 0) > 0 then
             line = line .. " " .. DOT .. " " .. ns.Planner.GoldText(totals.goldLater) .. " later"
+        end
+        -- today's progress across all alts (gold WQs turned in since reset)
+        local pg, pq = ns.Planner.Progress(ns.db, ns.now())
+        if pq > 0 then
+            line = line .. "   |cff55ff55Today: " .. ns.Planner.GoldText(pg) .. " from " ..
+                QuestWord(pq) .. "|r"
         end
         self.totals:SetText(line)
 

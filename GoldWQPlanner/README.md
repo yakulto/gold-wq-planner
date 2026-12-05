@@ -35,6 +35,14 @@ You can also open it from the addon compartment (the addon button next to the mi
 
 At the top, **Step 0 — Urgent** collects every quest expiring within the urgent window (default 12h), one row per quest: "0.1 Undercover Hunt · Slayer's Rise", how many alts still need it, the gold per alt (×N), time left and total time. Click a quest row to list those alts (and set a waypoint for the one you're on). Those quests aren't repeated below; each alt's other quests follow in the regular steps.
 
+Step 0 times include each alt's flight into the zone and login, so the quest rows add up to the Step 0 total.
+
+The totals line also shows **Today: …g from N quests**: gold from gold world quests turned in on any alt since the daily reset.
+
+An alt whose data is more than a day old shows **scanned 2d ago** (orange) in its row's Quests column: its plan may still list quests it already did or can't do until it logs in again.
+
+On your current character, click a **zone row** for waypoints: with the TomTom addon, one per quest in route order; without it, a waypoint on the first quest of the run. A Tips line says when some quests' rewards are still loading (they join the plan once loaded).
+
 Special Assignments show as "SA <name>" with "+N to unlock" when that alt still needs quests in the zone; hover for the full title. Rows you can click for a waypoint (your current character) have a map pin. Long times show as hours ("16h 43m"). The **Tips** section folds away with a click.
 
 The rest of the **Plan** tab is your route, in order: "Step 1 — <alt>", then numbered zones ("1.1 Zul'Aman") and their quests, under column headers (Reward, Time left, Est.). Click an alt's row to collapse or expand it (remembered between sessions), or use **Expand all / Collapse all**. The totals line shows gold and time for the whole route; the **Tips** section above it summarises urgent quests, Special Assignments, the best single character and alts that need a fresh login.

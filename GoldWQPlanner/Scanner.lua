@@ -540,6 +540,9 @@ function Scanner.Scan(reason, manual)
             kept, sa, poiSA, pending, nlocked, tostring(char.wqUnlocked), tostring(char.scanEmpty))
     end
 
+    -- for the "still loading rewards" tip
+    ns.db.pendingRewards = { count = pending, at = now }
+
     if pending > 0 and retries < MAX_RETRIES then
         retries = retries + 1
         Schedule(RETRY_DELAYS[retries], "retry")
@@ -698,12 +701,19 @@ end
 ---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
-local function OnTurnedIn(questID)
+local function OnTurnedIn(questID, moneyReward)
     if not ns.db then return end
     local q = ns.db.quests[questID]
     local char = ns.RegisterCurrentChar()
     if q then
         char.completed[questID] = q.expiresAt
+        -- today's progress (all alts): the gold this turn-in paid
+        local copper = (type(moneyReward) == "number" and moneyReward > 0) and moneyReward or (q.gold or 0)
+        if copper > 0 then
+            local now = ns.now()
+            ns.Planner.RecordProgress(ns.db, now, now + api.GetSecondsUntilDailyReset(), copper)
+            Log("progress: %s +%s", tostring(q.title), ns.Planner.GoldText(copper))
+        end
         ns:Fire("DATA_UPDATED")
     end
 end
@@ -719,7 +729,7 @@ f:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 f:RegisterEvent("QUEST_TURNED_IN")
 f:RegisterEvent("QUEST_DATA_LOAD_RESULT")
 f:RegisterEvent("PLAYER_REGEN_ENABLED")
-f:SetScript("OnEvent", function(_, event, arg1)
+f:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
     if not ns.db then return end
     if event == "PLAYER_ENTERING_WORLD" then
         Schedule(5, "login")
@@ -734,7 +744,8 @@ f:SetScript("OnEvent", function(_, event, arg1)
             Throttled("zone")
         end
     elseif event == "QUEST_TURNED_IN" then
-        OnTurnedIn(arg1)
+        -- QUEST_TURNED_IN: questID, xpReward, moneyReward
+        OnTurnedIn(arg1, arg3)
     elseif event == "QUEST_DATA_LOAD_RESULT" then
         -- reward data may have arrived; rescan (debounced) while retries remain
         if retries > 0 and retries < MAX_RETRIES then Schedule(1, "retry") end
