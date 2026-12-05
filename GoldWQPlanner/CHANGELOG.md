@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- Normal world quests were never timed: they don't reliably send a "quest accepted" event when you enter the area, so every one was treated as "already active at a loading screen". Now only quests active when the loading screen ends are skipped.
+
 ### Changed
 - **Every Midnight world quest is timed**, not just gold ones (pet battles and profession quests excluded), so measured estimates replace the Options values much sooner, and time spent on non-gold quests no longer counts as travel.
 

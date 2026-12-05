@@ -30,6 +30,10 @@ local loginAt = nil     -- GetTime() of entering the world after a login,
                         -- until the first quest starts
 local lastCredit = nil  -- GetTime() of the last time slice handed out
 local extra = {}        -- non-gold world quests picked up this session
+local enteredAt = nil   -- GetTime() of the last PLAYER_ENTERING_WORLD
+-- A quest first seen active this soon after a loading screen may have been
+-- running through it (quest data can lag a few seconds behind the event).
+local ENTER_GRACE = 10
 
 -- The quest's zone (top level: Slayer's Rise counts as Voidstorm), so moving
 -- between sub-areas of one zone isn't timed as zone-to-zone travel.
@@ -64,9 +68,15 @@ local function Update(id, active, now)
     local t = track[id]
     if active then
         if not t then
-            -- Untainted only if we saw the quest being picked up; a quest that
-            -- is simply active (login, /reload, missed event) has an unknown start.
-            t = { acc = 0, tainted = not accepted[id] }
+            -- Unknown start only if it was already active when we entered the
+            -- world (login, /reload, loading screen). World quests don't
+            -- reliably send QUEST_ACCEPTED as you enter the area, so a quest
+            -- that turns active later counts as started now.
+            local atEnter = not enteredAt or (now - enteredAt) < ENTER_GRACE
+            t = { acc = 0, tainted = atEnter and not accepted[id] }
+            if ns.Log then
+                ns.Log("timing %d: started%s", id, t.tainted and " (already active, won't be timed)" or "")
+            end
             if not AnyRunning() then
                 if lastTurnIn then
                     local zone = ZoneOf(id)
@@ -158,6 +168,7 @@ f:SetScript("OnEvent", function(_, event, arg1, arg2)
             if t.running then t.tainted = true end
         end
         accepted = {}
+        enteredAt = GetTime()
         if arg1 then
             -- a real login (isInitialLogin): start the login clock
             lastTurnIn, lastTurnInZone = nil, nil

@@ -79,6 +79,20 @@ active[6] = true; fire("QUEST_LOG_UPDATE")      -- active without an accept even
 clock = 3200; turnIn(6); active[3] = nil
 check(T().quests[6] == nil, "quest active without QUEST_ACCEPTED is not timed")
 
+-- 5b. world quest that turns active well after the loading screen, with no
+--     QUEST_ACCEPTED (seen in game): timed
+ns.db.quests[60] = {}
+clock = 3500; fire("PLAYER_ENTERING_WORLD")
+clock = 3560; active[60] = true; fire("QUEST_LOG_UPDATE")
+clock = 3680; turnIn(60)
+check(near(avg(60), 120), "quest active a minute after loading, no accept event: timed")
+-- ...but one first seen within the grace window after loading is not
+ns.db.quests[61] = {}
+clock = 3700; fire("PLAYER_ENTERING_WORLD")
+clock = 3703; active[61] = true; fire("QUEST_LOG_UPDATE")
+clock = 3800; turnIn(61)
+check(T().quests[61] == nil, "quest active right after a loading screen: not timed")
+
 -- 6. log update seeing the quest a moment before QUEST_ACCEPTED: still timed
 ns.db.quests[7] = {}
 clock = 4000; active[7] = true; fire("QUEST_LOG_UPDATE"); fire("QUEST_ACCEPTED", 7)
