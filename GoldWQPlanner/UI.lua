@@ -1308,7 +1308,22 @@ local function CreateMainFrame()
     frame.solidBg:SetColorTexture(0.06, 0.06, 0.08, 0.96)
     if frame.CloseButton then skin("close", frame.CloseButton) end
 
-    frame:SetScript("OnShow", function() UI.Refresh() end)
+    -- reset countdown, left side of the title bar; ticks only while open
+    local resetText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    resetText:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -5)
+    resetText:SetTextColor(0.6, 0.8, 1)
+    local function UpdateReset() resetText:SetText(ns.ResetText() or "") end
+    local resetTicker
+    frame:SetScript("OnShow", function()
+        UpdateReset()
+        if not resetTicker and C_Timer and C_Timer.NewTicker then
+            resetTicker = C_Timer.NewTicker(30, UpdateReset)
+        end
+        UI.Refresh()
+    end)
+    frame:SetScript("OnHide", function()
+        if resetTicker then resetTicker:Cancel(); resetTicker = nil end
+    end)
 
     -- lock toggle (top right, under the title bar)
     local lock = CreateFrame("Button", nil, frame)
@@ -1459,6 +1474,8 @@ local function SetupLDB()
                 tt:AddDoubleLine(s.charName, ns.Planner.GoldText(s.gold) .. "  " ..
                     MinText(s.minutes))
             end
+            local reset = ns.ResetText()
+            if reset then tt:AddLine(reset, 0.6, 0.8, 1) end
             tt:AddLine("Click to open.", 0.7, 0.7, 0.7)
         end,
     })

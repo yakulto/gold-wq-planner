@@ -73,6 +73,25 @@ function ns.FormatAge(ts)
     return floor(d / 86400) .. "d ago"
 end
 
+-- "Daily reset 7h 12m · Weekly 3d 6h" from the game's own reset timers
+-- (nil if the client doesn't report them). The fallbacks in ns.api are for
+-- expiry estimates only; a countdown must not show made-up values.
+function ns.ResetText()
+    local D = C_DateAndTime
+    if not D then return nil end
+    local parts = {}
+    if D.GetSecondsUntilDailyReset then
+        local ok, s = pcall(D.GetSecondsUntilDailyReset)
+        if ok and type(s) == "number" and s > 0 then parts[#parts + 1] = "Daily reset " .. ns.FormatTimeLeft(s) end
+    end
+    if D.GetSecondsUntilWeeklyReset then
+        local ok, s = pcall(D.GetSecondsUntilWeeklyReset)
+        if ok and type(s) == "number" and s > 0 then parts[#parts + 1] = "Weekly " .. ns.FormatTimeLeft(s) end
+    end
+    if #parts == 0 then return nil end
+    return table.concat(parts, "  \194\183  ")
+end
+
 local planCache, planAt = nil, 0
 function ns.GetPlan()
     local now = ns.now()
@@ -415,6 +434,8 @@ function GoldWQPlanner_OnAddonCompartmentEnter(_, button)
                 n, ns.Planner.GoldText(gold)), 1, 1, 1)
         end
     end
+    local reset = ns.ResetText()
+    if reset then GameTooltip:AddLine(reset, 0.6, 0.8, 1) end
     GameTooltip:AddLine("Click to open or close.", 0.7, 0.7, 0.7)
     GameTooltip:Show()
 end
