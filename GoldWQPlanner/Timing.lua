@@ -1,6 +1,7 @@
 -- Timing.lua
 -- Measures how long each alt takes to do a world quest: time spent inside
--- the quest area (C_TaskQuest.IsActive) until turn-in, pausing outside it.
+-- the quest area (quest in the log: api.IsTaskActive) until turn-in, pausing
+-- outside it.
 -- When several quests are active at once, elapsed time is split between them,
 -- so stacking overlapping quests doesn't make an alt look slow.
 -- Every Midnight world quest picked up is timed, not just the gold ones

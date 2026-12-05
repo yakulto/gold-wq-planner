@@ -182,15 +182,18 @@ function api.GetSecondsUntilWeeklyReset()
     return 3 * 86400
 end
 
--- True while the player is inside a world quest's area (quest is active).
+-- True while the player is inside a world quest's area. A world quest is in
+-- the quest log only while you're in its area, so that is the signal.
+-- (C_TaskQuest.IsActive is true for any available world quest, anywhere:
+-- using it made every gold quest look "running" from login.)
 function api.IsTaskActive(questID)
-    if C_TaskQuest and C_TaskQuest.IsActive then
-        local ok, res = pcall(C_TaskQuest.IsActive, questID)
-        if ok then return res and true or false end
-    end
     if C_QuestLog and C_QuestLog.IsOnQuest then
         local ok, res = pcall(C_QuestLog.IsOnQuest, questID)
         if ok then return res and true or false end
+    end
+    if C_QuestLog and C_QuestLog.GetLogIndexForQuestID then
+        local ok, idx = pcall(C_QuestLog.GetLogIndexForQuestID, questID)
+        if ok then return idx ~= nil end
     end
     return false
 end
