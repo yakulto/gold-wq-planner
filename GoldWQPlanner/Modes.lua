@@ -163,7 +163,8 @@ local function UpdateMiniRow(r, d)
     end
     local q = d.q
     local now = ns.now()
-    local title = H.DisplayTitle(q) .. H.UnlockNote(q)
+    -- Mini's title column is narrow: "+N" only (the tooltip explains)
+    local title = H.DisplayTitle(q) .. H.UnlockNoteShort(q)
     if q.subzone then
         title = title .. "  |cffaaaaaa" .. DOT .. " " .. q.subzone .. "|r"
     end

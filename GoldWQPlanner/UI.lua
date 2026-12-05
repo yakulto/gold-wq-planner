@@ -156,6 +156,14 @@ local function UnlockNote(q)
     return ""
 end
 
+-- Compact form for narrow rows (Mini): just "+N"; the tooltip explains.
+local function UnlockNoteShort(q)
+    if q.special and q.unlockNeed then
+        return string.format(" |cffff9933+%d|r", q.unlockNeed)
+    end
+    return ""
+end
+
 -- Matching tooltip line (nil when nothing is needed).
 local function UnlockTip(q, zone)
     if not q.special then return nil end
@@ -496,6 +504,7 @@ end
 -- Shared with Modes.lua (Mini / Micro frames).
 ns.UIH = {
     UnlockNote = UnlockNote,
+    UnlockNoteShort = UnlockNoteShort,
     UnlockTip = UnlockTip,
     skin = skin,
     ClassColored = ClassColored,
