@@ -10,6 +10,7 @@
 - **Every Midnight world quest is timed**, not just gold ones (pet battles and profession quests excluded), so measured estimates replace the Options values much sooner, and time spent on non-gold quests no longer counts as travel.
 
 ### Added
+- **Quest timer window**: live timer while a world quest is being timed, its usual time, paused / not-timed states and the result at turn-in (`/gwq timer`, Options). New file: restart the game once.
 - **Quests tab timing**: Avg time shows the number of timed runs, or the estimate in grey for untimed quests; hover a row for its timing data (fastest, slowest, last run, planned time for this character), click to print it to chat.
 - **Timing progress** on the Options tab: timed quests so far and how many more each average needs; the Plan's `*` legend says how many more the quest average needs.
 

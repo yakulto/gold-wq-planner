@@ -180,6 +180,37 @@ local zn = T().zone.n
 clock = 10360; turnIn(52)
 check(T().zone.n == zn + 1, "non-gold quest's zone from Scanner.ZoneKeyOf")
 
+-- 8f. Snapshot (timer window) and TIMING_CHANGED / TIMING_RESULT events
+do
+    local fired = {}
+    local oldFire = ns.Fire
+    ns.Fire = function(_, ev, ...) fired[#fired + 1] = { ev, ... } end
+    ns.db.quests[70], ns.db.quests[71] = {}, {}
+    clock = 11000; enter(70)
+    clock = 11030; enter(71)
+    clock = 11050
+    local snap = ns.Timing.Snapshot()
+    local s70, s71
+    for _, e in ipairs(snap) do
+        if e.id == 70 then s70 = e elseif e.id == 71 then s71 = e end
+    end
+    -- 70: 30s alone + 20s shared = 40s; 71: 10s (live, before any event)
+    check(s70 and near(s70.secs, 40) and s70.running, "snapshot: live time with overlap split")
+    check(s71 and near(s71.secs, 10), "snapshot: second quest's share")
+    leave(71)
+    snap = ns.Timing.Snapshot()
+    for _, e in ipairs(snap) do if e.id == 71 then s71 = e end end
+    check(not s71.running and s71.pausedFor == 0, "snapshot: paused quest")
+    local changed = false
+    for _, f in ipairs(fired) do if f[1] == "TIMING_CHANGED" then changed = true end end
+    check(changed, "TIMING_CHANGED fired on start / pause")
+    clock = 11100; turnIn(70)
+    local res
+    for _, f in ipairs(fired) do if f[1] == "TIMING_RESULT" then res = f end end
+    check(res and res[2] == 70 and near(res[3], 90) and res[4] == "recorded", "TIMING_RESULT recorded 90s")
+    ns.Fire = oldFire
+end
+
 -- 9. Reset wipes everything
 ns.db.chars["A-R"].timing = { n = 3, ratio = 1 }
 ns.Timing.Reset()

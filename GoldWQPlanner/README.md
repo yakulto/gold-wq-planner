@@ -22,6 +22,7 @@ Copy the `GoldWQPlanner` folder into `World of Warcraft\_retail_\Interface\AddOn
 | `/gwq debug` | Log every quest on the Midnight maps and why it's kept or skipped, then show the log |
 | `/gwq log` | Show the debug log in a copyable window (`/gwq log clear` empties it) |
 | `/gwq warn <minutes>` | Warn (chat, on-screen, sound) when one of this character's planned quests expires within that many minutes (default 30; `0` = off) |
+| `/gwq timer` | Turn the quest timer window on/off |
 | `/gwq alert` | Turn the login reminder on/off: about 20 seconds after you log in, chat lists this character's urgent (Step 0) quests (on by default) |
 | `/gwq help` | List commands |
 
@@ -88,6 +89,7 @@ The addon times every Midnight world quest you do (gold or not; pet battles and 
 - Each quest keeps its own moving average (account-wide), weighted towards your last ~10 runs.
 - Each alt gets a speed factor (shown on the Alts tab, e.g. `0.8x` faster, `1.4x` slower) after 3 timed quests, so undergeared alts are planned with longer times.
 - Each quest's estimate comes from, best first: its own measured average; **your own time for it** (Shift-click a quest row on the Plan or Quests tab and type minutes; empty clears); **Minutes per long quest** for untimed elite / world boss / Special Assignment quests (default 10); your overall measured average (after 3 samples); then **Minutes per quest** (default 4). Rows estimated from Options are marked `*`; the tooltip says which source a quest uses.
+- **Quest timer window**: pops up while a world quest is being timed (after 5 seconds in its area, so flying over doesn't trigger it), one line per quest with a live timer (`1:23 / avg 2:10` once the quest has a measured average, scaled to this alt's speed; orange when slower), `paused` when you leave the area, `not timed` if it was already active at a loading screen, and the result (`recorded 1:17`, `too short`, `outlier`) for a few seconds after turn-in. Drag to move (when unlocked; click-through when locked). Turn it off in Options or with `/gwq timer`.
 - **Quests tab, Avg time**: timed quests show their average and number of timed runs, e.g. `2m 21s (3)`. Untimed quests show the estimate in grey: `4m*` from Options, `~2m 30s` from your overall average, `5m (you)` for your own. Hover a row for its timing data (runs, average, fastest / slowest, last run and who did it, and what the plan uses for this character); click it to print the same to chat.
 - Samples under 15 seconds or over 45 minutes are ignored, as is a run more than 3x a quest's established average (AFK in the area). A quest that was already active at a login or `/reload` (or within 10 seconds of the loading screen), or running during a loading screen, is not timed.
 - Doing overlapping world quests at the same time splits the shared time between them, so stacking quests doesn't make an alt look slow.

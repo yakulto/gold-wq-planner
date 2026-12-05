@@ -59,6 +59,8 @@ local function Credit(now)
     lastCredit = now
 end
 
+local changed = false   -- a quest started / paused / resumed during this Sync
+
 local function AnyRunning()
     for _, t in pairs(track) do if t.running then return true end end
     return false
@@ -92,9 +94,12 @@ local function Update(id, active, now)
             end
             loginAt = nil -- only the first quest after a login measures login
             track[id] = t
+            changed = true
         end
+        if not t.running then changed = true end
         t.running = true
     elseif t then
+        if t.running then t.pausedAt = now; changed = true end
         t.running = false
     end
 end
@@ -103,6 +108,7 @@ local function Sync()
     if not ns.db then return end
     local now = GetTime()
     Credit(now)
+    changed = false
     local quests = ns.db.quests or {}
     for id in pairs(quests) do Update(id, api.IsTaskActive(id), now) end
     for id in pairs(extra) do
@@ -112,6 +118,7 @@ local function Sync()
     for id in pairs(track) do
         if not quests[id] then Update(id, api.IsTaskActive(id), now) end
     end
+    if changed then ns:Fire("TIMING_CHANGED") end
 end
 
 local function OnTurnedIn(questID)
@@ -127,9 +134,14 @@ local function OnTurnedIn(questID)
     if not t then return end
     if t.tainted then
         if ns.Log then ns.Log("timing %d: not timed (already active at login/reload/loading screen)", questID) end
+        ns:Fire("TIMING_RESULT", questID, t.acc, "untimed")
         return
     end
     local used = ns.Planner.RecordSample(ns.db, ns.charKey, questID, t.acc, ns.now and ns.now() or nil)
+    local P = ns.Planner
+    local why = used and "recorded" or (t.acc < P.SAMPLE_MIN and "short")
+        or (t.acc > P.SAMPLE_MAX and "long") or "outlier"
+    ns:Fire("TIMING_RESULT", questID, t.acc, why)
     if ns.Log then
         local function s(v) return v and (math.floor(v + 0.5) .. "s") or "-" end
         ns.Log("timing %d: %ds in area, gap %s, zone travel %s, login %s -> %s", questID,
@@ -140,6 +152,28 @@ local function OnTurnedIn(questID)
     if used and t.zoneGap then ns.Planner.RecordZoneTravel(ns.db, t.zoneGap) end
     if used and t.loginGap then ns.Planner.RecordLogin(ns.db, t.loginGap) end
     if used then ns:Fire("DATA_UPDATED") end
+end
+
+-- The quests being timed right now, for the timer window:
+-- { id, secs (live, including the share since the last event), running,
+--   tainted, pausedFor (seconds since it paused, nil while running) }.
+function Timing.Snapshot()
+    local now = GetTime()
+    local n = 0
+    for _, t in pairs(track) do if t.running then n = n + 1 end end
+    local pending = (lastCredit and n > 0) and (now - lastCredit) / n or 0
+    local out = {}
+    for id, t in pairs(track) do
+        out[#out + 1] = {
+            id = id,
+            secs = t.acc + (t.running and pending or 0),
+            running = t.running and true or false,
+            tainted = t.tainted and true or false,
+            pausedFor = (not t.running and t.pausedAt) and (now - t.pausedAt) or nil,
+        }
+    end
+    table.sort(out, function(a, b) return a.id < b.id end)
+    return out
 end
 
 function Timing.Reset()

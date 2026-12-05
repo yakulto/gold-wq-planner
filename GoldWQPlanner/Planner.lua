@@ -28,6 +28,7 @@ local DEFAULT_SETTINGS = {
     useMeasuredTimes = true,   -- use timed quests instead of minutesPerQuest
     includeSpecialAssignments = true, -- weekly-cache WQs, planned even without gold
     loginAlert = true,         -- chat reminder of this alt's urgent quests at login
+    showTimer = true,          -- pop-out window while a quest is being timed
 }
 Planner.DEFAULT_SETTINGS = DEFAULT_SETTINGS
 
@@ -476,6 +477,7 @@ end
 -- Averages are moving: the last ~10 samples dominate, so they follow gear.
 ---------------------------------------------------------------------------
 local SAMPLE_MIN, SAMPLE_MAX = 15, 45 * 60 -- ignore accidental / AFK samples
+Planner.SAMPLE_MIN, Planner.SAMPLE_MAX = SAMPLE_MIN, SAMPLE_MAX
 local OUTLIER = 3                          -- reject > 3x a trusted quest average
 local GAP_MIN, GAP_MAX = 5, 5 * 60
 local ZONE_MIN, ZONE_MAX = 10, 15 * 60     -- zone-to-zone travel; longer = a break

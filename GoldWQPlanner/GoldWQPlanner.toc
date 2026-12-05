@@ -17,4 +17,5 @@ Planner.lua
 Timing.lua
 UI.lua
 Modes.lua
+Timer.lua
 ElvUI.lua

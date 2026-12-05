@@ -532,6 +532,8 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
             ns.print("Login reminder for urgent quests: " .. (s.loginAlert and "on" or "off") .. ".")
             if s.loginAlert then LoginAlert() end
         end
+    elseif cmd == "timer" then
+        if ns.Timer then ns.Timer.Toggle() end
     elseif cmd == "log" then
         if ns.ShowLog then ns.ShowLog() end
     elseif cmd == "log clear" then
@@ -546,6 +548,7 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
         print("  /gwq log - show the debug log to copy (/gwq log clear empties it)")
         print("  /gwq alert - turn the login reminder for urgent quests on/off")
         print("  /gwq warn <minutes> - warn when this character's quests expire within that (0 = off)")
+        print("  /gwq timer - turn the quest timer window on/off")
         print("  /gwq help - this list")
     end
 end
