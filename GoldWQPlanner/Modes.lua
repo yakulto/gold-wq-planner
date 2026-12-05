@@ -400,7 +400,7 @@ local function MicroTooltip(self)
     if nl then GameTooltip:AddLine(nl, 1, 1, 1) end
     local reset = ns.ResetText()
     if reset then GameTooltip:AddLine(reset, 0.6, 0.8, 1) end
-    GameTooltip:AddLine("Left-click: show the Mini window. Right-click: show the Full window. (The bar stays.)", 0.7, 0.7, 0.7)
+    GameTooltip:AddLine("Left-click: switch to Mini. Right-click: switch to Full. (Click \"Micro\" there to come back.)", 0.7, 0.7, 0.7)
     GameTooltip:Show()
 end
 
@@ -453,9 +453,9 @@ local function CreateMicro()
             return
         end
         GameTooltip:Hide()
-        -- a quick look: open Mini / Full without leaving Micro mode, and keep
-        -- the bar on screen (switching the mode lost the bar for good)
-        if ns.UI and ns.UI.Peek then ns.UI.Peek(button == "RightButton" and "full" or "mini") end
+        -- switch the mode: left-click -> Mini, right-click -> Full; the bar
+        -- hides (the "Micro" toggle in those windows brings it back)
+        if ns.UI then ns.UI.SetMode(button == "RightButton" and "full" or "mini") end
     end)
     f:SetScript("OnEnter", function(self) pcall(MicroTooltip, self) end)
     f:SetScript("OnLeave", function() GameTooltip:Hide() end)

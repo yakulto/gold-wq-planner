@@ -1746,24 +1746,6 @@ function UI.SetMode(mode)
     UpdateModeToggles()
 end
 
--- Open Full or Mini for a quick look without changing the mode (used by the
--- Micro bar's clicks): the Micro bar stays shown, and ui.mode stays "micro".
-function UI.Peek(mode)
-    if not (ns.db and ns.Modes) then return end
-    if InCombatLockdown() then
-        ns.print("The window is unavailable during combat.")
-        return
-    end
-    if mode == "full" then
-        if ns.Modes.IsShown("mini") then ns.Modes.HideAll("micro") end
-        CreateMainFrame()
-        frame:Show()
-    elseif mode == "mini" then
-        UI.HideFull()
-        ns.Modes.Show("mini")
-    end
-end
-
 -- After /gwq reset wiped the saved data: back to Full, unlocked, toggles
 -- and lock icons matching the fresh settings.
 function UI.ResetState()
