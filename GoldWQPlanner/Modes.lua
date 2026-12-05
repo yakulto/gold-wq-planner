@@ -401,7 +401,7 @@ local function MicroTooltip(self)
     local reset = ns.ResetText()
     if reset then GameTooltip:AddLine(reset, 0.6, 0.8, 1) end
     GameTooltip:AddLine("Left-click: switch to Mini. Right-click: switch to Full. (Click \"Micro\" there to come back.)", 0.7, 0.7, 0.7)
-    GameTooltip:AddLine("Shift-click: quick look at Mini / Full; the bar stays.", 0.7, 0.7, 0.7)
+    GameTooltip:AddLine("Shift-click: quick look at Mini / Full (Shift-click again, Esc or /gwq to close); the bar stays.", 0.7, 0.7, 0.7)
     GameTooltip:Show()
 end
 

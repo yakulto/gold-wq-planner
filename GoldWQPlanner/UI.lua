@@ -1712,6 +1712,14 @@ function UI.Toggle()
     end
     if not ns.db then return end
     local mode = UI.GetMode()
+    -- Micro mode with a quick look open: close the quick look, keep the bar
+    if mode == "micro" and ns.Modes
+        and ((frame and frame:IsShown()) or ns.Modes.IsShown("mini")) then
+        UI.HideFull()
+        ns.Modes.HideAll("micro")
+        ns.Modes.Show("micro")
+        return
+    end
     if mode ~= "full" and ns.Modes then
         if frame and frame:IsShown() then frame:Hide() end
         ns.Modes.Toggle(mode)
@@ -1758,6 +1766,9 @@ function UI.QuickLook(mode)
         ns.print("The window is unavailable during combat.")
         return
     end
+    -- the same Shift-click again closes it (a toggle)
+    if mode == "full" and frame and frame:IsShown() then frame:Hide(); return end
+    if mode == "mini" and ns.Modes.IsShown("mini") then ns.Modes.HideAll("micro"); return end
     if mode == "full" then
         if ns.Modes.IsShown("mini") then ns.Modes.HideAll("micro") end
         CreateMainFrame()
@@ -1767,7 +1778,6 @@ function UI.QuickLook(mode)
         ns.Modes.Show("mini")
     end
 end
-
 -- After /gwq reset wiped the saved data: back to Full, unlocked, toggles
 -- and lock icons matching the fresh settings.
 function UI.ResetState()
