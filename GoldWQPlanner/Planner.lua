@@ -1,0 +1,714 @@
+-- Planner.lua
+-- Pure planning logic. No WoW API calls and no frames in here, so it can be
+-- loaded and tested under plain Lua 5.1 (see tests/planner_spec.lua).
+local ADDON, ns = ...
+ns = ns or {}
+
+local Planner = {}
+ns.Planner = Planner
+
+local floor, max = math.floor, math.max
+
+local DEFAULT_SETTINGS = {
+    includeLowLevel = false,
+    minGold = 0,
+    minutesPerQuest = 4,
+    minutesPerZoneTravel = 3,
+    minutesPerLogin = 2,
+    dailyBudgetMinutes = 0,
+    urgentHours = 12,
+    excludePvP = true,
+    excludePetBattle = true,
+    excludeProfession = true,
+    excludeElite = false,
+    excludeDungeon = true,
+    useMeasuredTimes = true,   -- use timed quests instead of minutesPerQuest
+    includeSpecialAssignments = true, -- weekly-cache WQs, planned even without gold
+}
+Planner.DEFAULT_SETTINGS = DEFAULT_SETTINGS
+
+local DEFAULT_MAX_LEVEL = 90
+local SA_UNLOCK = 3 -- world quests in the zone before its Special Assignment opens
+local STALE_SECONDS = 24 * 3600
+
+---------------------------------------------------------------------------
+-- Helpers
+---------------------------------------------------------------------------
+
+-- Returns a complete settings table (db.settings merged over defaults).
+local function GetSettings(db)
+    local src = (db and db.settings) or {}
+    local s = {}
+    for k, v in pairs(DEFAULT_SETTINGS) do
+        local x = src[k]
+        if x == nil then x = v end
+        if type(v) == "number" then x = tonumber(x) or v end
+        s[k] = x
+    end
+    return s
+end
+Planner.GetSettings = GetSettings
+
+local function Round(n)
+    return floor((n or 0) + 0.5)
+end
+Planner.Round = Round
+
+local function Commas(n)
+    local s = string.format("%d", floor(n or 0))
+    local k
+    repeat
+        s, k = s:gsub("^(-?%d+)(%d%d%d)", "%1,%2")
+    until k == 0
+    return s
+end
+
+-- copper -> "1,234g" (plain text, whole gold)
+function Planner.GoldText(copper)
+    return Commas((copper or 0) / 10000) .. "g"
+end
+local GoldText = Planner.GoldText
+
+-- Minutes -> "45 min" or "16h 43m" (no leading "~").
+function Planner.FormatMinutes(m)
+    m = Round(m or 0)
+    if m < 60 then return m .. " min" end
+    return string.format("%dh %02dm", floor(m / 60), m % 60)
+end
+
+-- Reward column text: Special Assignments also give a weekly cache.
+function Planner.RewardText(q)
+    if q and q.special then
+        if (q.gold or 0) > 0 then return GoldText(q.gold) .. " + cache" end
+        return "cache"
+    end
+    return GoldText(q and q.gold)
+end
+
+function Planner.IsMax(char)
+    return (char.level or 0) >= (char.maxLevel or DEFAULT_MAX_LEVEL)
+end
+local IsMax = Planner.IsMax
+
+-- Returns ok, reason. reason is one of "locked", "excluded", "lowlevel".
+function Planner.Eligibility(char, s)
+    -- ticking an alt forces it in, even if no world quests were seen yet
+    if char.include == true then return true end
+    if char.include == false then return false, "excluded" end
+    if not char.wqUnlocked then return false, "locked" end
+    if IsMax(char) or s.includeLowLevel then return true end
+    return false, "lowlevel"
+end
+
+-- All known characters, sorted: max level first, level descending, name.
+function Planner.SortedChars(db)
+    local list = {}
+    for key, char in pairs((db and db.chars) or {}) do
+        if type(char) == "table" then
+            list[#list + 1] = { key = key, char = char }
+        end
+    end
+    table.sort(list, function(a, b)
+        local am, bm = IsMax(a.char), IsMax(b.char)
+        if am ~= bm then return am end
+        local al, bl = a.char.level or 0, b.char.level or 0
+        if al ~= bl then return al > bl end
+        local an = string.lower(a.char.name or a.key)
+        local bn = string.lower(b.char.name or b.key)
+        if an ~= bn then return an < bn end
+        return a.key < b.key
+    end)
+    return list
+end
+
+-- Returns the name of the filter hiding this quest, or nil.
+local function Filtered(q, s)
+    if q.special and not s.includeSpecialAssignments then return "Special Assignment" end
+    if s.excludePvP and q.pvp then return "PvP" end
+    if s.excludePetBattle and q.petBattle then return "pet battle" end
+    if s.excludeProfession and q.profession then return "profession" end
+    -- Special Assignments are solo content even if flagged elite
+    if s.excludeElite and q.elite and not q.special then return "elite" end
+    if s.excludeDungeon and q.dungeon then return "dungeon" end
+    return nil
+end
+
+-- Active gold quests hidden by the type filters: total and count per filter.
+function Planner.HiddenByFilters(db, now, s)
+    s = s or GetSettings(db)
+    local total, by = 0, {}
+    for _, q in pairs((db and db.quests) or {}) do
+        if type(q) == "table" and (q.expiresAt or 0) > now
+            and ((q.gold or 0) > 0 or q.special) then
+            local why = Filtered(q, s)
+            if why then
+                total = total + 1
+                by[why] = (by[why] or 0) + 1
+            end
+        end
+    end
+    return total, by
+end
+
+-- Candidate quests: not expired, gold > 0 and >= minGold (Special
+-- Assignments are exempt from the gold rules), passing type filters.
+-- Sorted by expiry (soonest first), then questID.
+function Planner.Candidates(db, now, s)
+    s = s or GetSettings(db)
+    local minCopper = (s.minGold or 0) * 10000
+    local out = {}
+    for id, q in pairs((db and db.quests) or {}) do
+        local gold = type(q) == "table" and (q.gold or 0) or 0
+        if type(q) == "table"
+            and (q.expiresAt or 0) > now
+            and (q.special or (gold > 0 and gold >= minCopper))
+            and not Filtered(q, s) then
+            q.gold = gold
+            out[#out + 1] = { id = id, q = q }
+        end
+    end
+    -- A locked Special Assignment is stored from its map POI (q.poi); once an
+    -- alt unlocks it, the real quest is stored too. Keep only the real one.
+    local realTitles = {}
+    for id, q in pairs((db and db.quests) or {}) do
+        if type(q) == "table" and q.special and not q.poi and q.title then
+            realTitles[q.title] = true
+        end
+    end
+    if next(realTitles) then
+        local kept = {}
+        for _, c in ipairs(out) do
+            if not (c.q.poi and realTitles[c.q.title]) then kept[#kept + 1] = c end
+        end
+        out = kept
+    end
+    table.sort(out, function(a, b)
+        if a.q.expiresAt ~= b.q.expiresAt then return a.q.expiresAt < b.q.expiresAt end
+        return a.id < b.id
+    end)
+    return out
+end
+
+local function EligibleAlts(db, s)
+    local alts = {}
+    for _, e in ipairs(Planner.SortedChars(db)) do
+        if Planner.Eligibility(e.char, s) then
+            e.index = #alts + 1
+            alts[#alts + 1] = e
+        end
+    end
+    return alts
+end
+
+local function IsCompleted(char, questID)
+    return char.completed ~= nil and char.completed[questID] ~= nil
+end
+
+-- Character can't do this quest (faction/renown/campaign gated), detected
+-- by the scanner when another alt sees a quest this one doesn't.
+local function IsLocked(char, questID)
+    return char.locked ~= nil and char.locked[questID] ~= nil
+end
+Planner.IsLocked = IsLocked
+
+-- Nothing left to earn from this quest on this character.
+local function IsDone(char, questID)
+    return IsCompleted(char, questID) or IsLocked(char, questID)
+end
+
+-- Gold (copper) and quest count a single character could still earn,
+-- regardless of whether it is eligible for the plan.
+function Planner.Remaining(db, now, charKey)
+    local char = db and db.chars and db.chars[charKey]
+    if not char then return 0, 0 end
+    local gold, n = 0, 0
+    for _, c in ipairs(Planner.Candidates(db, now)) do
+        if not IsDone(char, c.id) then
+            gold = gold + c.q.gold
+            n = n + 1
+        end
+    end
+    return gold, n
+end
+
+-- Candidate quests with "done by X of Y eligible alts" counters (Quests tab).
+function Planner.QuestStats(db, now)
+    local s = GetSettings(db)
+    local alts = EligibleAlts(db, s)
+    local out = {}
+    for _, c in ipairs(Planner.Candidates(db, now, s)) do
+        local done, locked = 0, 0
+        for _, a in ipairs(alts) do
+            if IsLocked(a.char, c.id) then
+                locked = locked + 1
+            elseif IsCompleted(a.char, c.id) then
+                done = done + 1
+            end
+        end
+        out[#out + 1] = {
+            id = c.id,
+            q = c.q,
+            done = done,
+            locked = locked,
+            eligible = #alts - locked,
+            urgent = (c.q.expiresAt - now) <= s.urgentHours * 3600,
+        }
+    end
+    return out
+end
+
+---------------------------------------------------------------------------
+-- Measured quest times
+--   db.timing.quests[id] = { n, avg }  seconds from pickup to turn-in
+--   db.timing.overall    = { n, avg }  same, over all timed quests
+--   db.timing.gap        = { n, avg }  seconds between a turn-in and the next pickup
+--   char.timing          = { n, ratio } alt's time / quest average (>1 = slower)
+-- Averages are moving: the last ~10 samples dominate, so they follow gear.
+---------------------------------------------------------------------------
+local SAMPLE_MIN, SAMPLE_MAX = 15, 45 * 60 -- ignore accidental / AFK samples
+local OUTLIER = 3                          -- reject > 3x a trusted quest average
+local GAP_MIN, GAP_MAX = 5, 5 * 60
+local MIN_SAMPLES = 3                      -- before an average is trusted
+local DEFAULT_GAP = 60                     -- seconds, until gaps are measured
+local WINDOW = 10
+
+local function Clamp(x, lo, hi)
+    if x < lo then return lo elseif x > hi then return hi end
+    return x
+end
+
+local function AddSample(stat, x)
+    stat.n = (stat.n or 0) + 1
+    local w = stat.n < WINDOW and stat.n or WINDOW
+    stat.avg = (stat.avg or x) + (x - (stat.avg or x)) / w
+end
+
+local function Timing(db)
+    db.timing = db.timing or {}
+    local T = db.timing
+    T.quests = T.quests or {}
+    T.overall = T.overall or { n = 0 }
+    T.gap = T.gap or { n = 0 }
+    return T
+end
+Planner.Timing = Timing
+
+-- The alt's speed factor once it is trusted (>= MIN_SAMPLES), else 1.
+local function SpeedFactor(char)
+    local ct = char and char.timing
+    if ct and (ct.n or 0) >= MIN_SAMPLES and ct.ratio then
+        return Clamp(ct.ratio, 0.5, 2)
+    end
+    return 1
+end
+Planner.SpeedFactor = SpeedFactor
+
+-- Records one in-area duration. Quest and overall averages are stored
+-- normalised to an "average-speed alt" (secs / alt factor), so a slow alt's
+-- runs don't make the quest look long for everyone, and the alt's factor is
+-- applied exactly once in QuestMinutes. Returns true if the sample was used.
+function Planner.RecordSample(db, charKey, questID, secs)
+    if type(secs) ~= "number" or secs < SAMPLE_MIN or secs > SAMPLE_MAX then return false end
+    local T = Timing(db)
+    local qs = T.quests[questID]
+    local char = db.chars and db.chars[charKey]
+    local factor = SpeedFactor(char)
+    local norm = secs / factor
+    -- one AFK-in-area run must not wreck a well-established average
+    if qs and qs.n >= MIN_SAMPLES and norm > OUTLIER * qs.avg then return false end
+    -- the alt's speed is only judged against this same quest's history
+    if char and qs and qs.n > 0 then
+        char.timing = char.timing or { n = 0 }
+        if (char.timing.n or 0) == 0 then char.timing.ratio = nil end
+        local stat = { n = char.timing.n, avg = char.timing.ratio }
+        AddSample(stat, Clamp(secs / qs.avg, 0.25, 4))
+        char.timing.n, char.timing.ratio = stat.n, stat.avg
+    end
+    if not qs then qs = { n = 0 }; T.quests[questID] = qs end
+    AddSample(qs, norm)
+    AddSample(T.overall, norm)
+    return true
+end
+
+-- Records the travel gap between finishing one quest and starting the next.
+function Planner.RecordGap(db, secs)
+    if type(secs) ~= "number" or secs < GAP_MIN or secs > GAP_MAX then return false end
+    AddSample(Timing(db).gap, secs)
+    return true
+end
+
+-- Estimated minutes for this alt to do this quest, including the walk from
+-- the previous quest. Returns minutes, source ("quest" | "average" |
+-- "setting"), gapMinutes (the walk part; Build drops it for the first quest
+-- of a zone, which is covered by the per-zone travel setting).
+function Planner.QuestMinutes(db, charKey, questID, s)
+    s = s or GetSettings(db)
+    local T = db and db.timing
+    if not s.useMeasuredTimes or not T then return s.minutesPerQuest, "setting", 0 end
+    local qs = T.quests and T.quests[questID]
+    local base, src
+    if qs and (qs.n or 0) > 0 then
+        base, src = qs.avg, "quest"
+    elseif T.overall and (T.overall.n or 0) >= MIN_SAMPLES then
+        base, src = T.overall.avg, "average"
+    else
+        return s.minutesPerQuest, "setting", 0
+    end
+    local char = db.chars and db.chars[charKey]
+    local gap = (T.gap and (T.gap.n or 0) >= MIN_SAMPLES and T.gap.avg) or DEFAULT_GAP
+    return (base * SpeedFactor(char) + gap) / 60, src, gap / 60
+end
+
+---------------------------------------------------------------------------
+-- Build
+---------------------------------------------------------------------------
+
+local function Better(a, b, loggedIn)
+    if a.tier ~= b.tier then return a.tier > b.tier end
+    -- max-level alts always come before low-level ones (user priority),
+    -- otherwise a low alt with more undone quests looks "more efficient".
+    if a.isMax ~= b.isMax then return a.isMax end
+    if math.abs(a.rate - b.rate) > 1e-9 then return a.rate > b.rate end
+    local la = loggedIn[a.alt.key] and 1 or 0
+    local lb = loggedIn[b.alt.key] and 1 or 0
+    if la ~= lb then return la > lb end
+    if a.alt.index ~= b.alt.index then return a.alt.index < b.alt.index end
+    return tostring(a.zone) < tostring(b.zone)
+end
+
+function Planner.Build(db, now)
+    db = db or ns.db or {}
+    now = now or (ns.now and ns.now()) or 0
+    local s = GetSettings(db)
+    local urgentSecs = s.urgentHours * 3600
+    local mpq, travel, loginCost = s.minutesPerQuest, s.minutesPerZoneTravel, s.minutesPerLogin
+    local budget = s.dailyBudgetMinutes
+
+    local alts = EligibleAlts(db, s)
+    local cands = Planner.Candidates(db, now, s)
+
+    local totals = {
+        gold = 0, minutes = 0, goldLater = 0,
+        urgentQuestCount = 0, questsAvailable = #cands, altsEligible = #alts,
+        urgentGold = 0, urgentAlts = 0,
+        allGold = 0, allMinutes = 0,
+        overBudgetQuests = 0,
+    }
+    -- plan.urgent = "Step 0": every expiring quest, grouped by the alt that
+    -- still needs it. Those quests are not repeated in plan.steps.
+    local plan = { steps = {}, urgent = { steps = {} }, totals = totals, advice = {} }
+
+    -- 1. bundles: one per (alt, zone, run) with the quests that alt has not
+    --    done. Urgent quests get their own "urgent run" bundle per zone.
+    --    (Special Assignments stay in the zone's normal run: they need 3
+    --    other quests there first.)
+    local bundles = {}
+    local urgentSeen, urgentAltSeen = {}, {}
+    local urgentInZone = {} -- alt.key|zoneKey -> urgent quests done in Step 0
+    for _, alt in ipairs(alts) do
+        local byZone = {}
+        for _, c in ipairs(cands) do
+            if not IsDone(alt.char, c.id) then
+                local q = c.q
+                local zk = q.mapID or q.zone or 0
+                local urgent = (q.expiresAt - now) <= urgentSecs
+                local urgentRun = urgent and not q.special
+                local bk = tostring(zk) .. (urgentRun and "|u" or "|n")
+                local b = byZone[bk]
+                if not b then
+                    b = {
+                        alt = alt,
+                        zoneKey = zk,
+                        urgentRun = urgentRun,
+                        zone = q.zone or ("Map " .. tostring(q.mapID or "?")),
+                        mapID = q.mapID,
+                        quests = {}, gold = 0, urgentGold = 0,
+                    }
+                    byZone[bk] = b
+                    bundles[#bundles + 1] = b
+                end
+                if urgentRun then
+                    local k = alt.key .. "|" .. tostring(zk)
+                    urgentInZone[k] = (urgentInZone[k] or 0) + 1
+                end
+                local mins, src, gapMins = Planner.QuestMinutes(db, alt.key, c.id, s)
+                if #b.quests == 0 then
+                    -- first quest in the zone: getting there is minutesPerZoneTravel
+                    mins = mins - (gapMins or 0)
+                end
+                b.questMinutes = (b.questMinutes or 0) + mins
+                if q.special then
+                    b.special = true
+                    if not urgent then b.specialGold = (b.specialGold or 0) + q.gold end
+                end
+                b.quests[#b.quests + 1] = {
+                    special = q.special,
+                    minutes = mins,
+                    timeSource = src,
+                    questID = c.id,
+                    title = q.title or ("Quest " .. tostring(c.id)),
+                    gold = q.gold,
+                    expiresAt = q.expiresAt,
+                    urgent = urgent,
+                    mapID = q.wpMapID or q.mapID,
+                    x = q.x, y = q.y,
+                }
+                b.gold = b.gold + q.gold
+                if urgent then
+                    b.urgentGold = b.urgentGold + q.gold
+                    totals.urgentGold = totals.urgentGold + q.gold
+                    urgentSeen[c.id] = true
+                    urgentAltSeen[alt.key] = true
+                end
+            end
+        end
+    end
+    for _ in pairs(urgentSeen) do totals.urgentQuestCount = totals.urgentQuestCount + 1 end
+    for _ in pairs(urgentAltSeen) do totals.urgentAlts = totals.urgentAlts + 1 end
+
+    -- Special Assignments unlock per character after SA_UNLOCK world quests in
+    -- their zone: put them last in the run, and if the run plus the alt's
+    -- earlier completions in that zone are short, add extra (non-gold) WQs.
+    for _, b in ipairs(bundles) do
+        if b.special then
+            -- urgent quests this alt does in the zone in Step 0 count too
+            local others = urgentInZone[b.alt.key .. "|" .. tostring(b.zoneKey)] or 0
+            for _, q in ipairs(b.quests) do
+                if not q.special then others = others + 1 end
+            end
+            local doneHere = 0
+            for id in pairs(b.alt.char.completed or {}) do
+                local dq = db.quests and db.quests[id]
+                if dq and not dq.special and (dq.mapID or dq.zone or 0) == b.zoneKey then
+                    doneHere = doneHere + 1
+                end
+            end
+            local need = SA_UNLOCK - others - doneHere
+            -- the scan read this alt's real remaining count from the map
+            -- tooltip ("Complete N world quests in <zone> to unlock"): that
+            -- already includes its earlier completions; the run counts down
+            local saNeed = b.alt.char.saNeed
+            for _, q in ipairs(b.quests) do
+                local n = q.special and saNeed and saNeed[q.questID]
+                if type(n) == "number" then
+                    -- others = this run's quests in the zone + its Step 0 ones
+                    need = n - others
+                    break
+                end
+            end
+            if need > 0 then
+                local per = Planner.QuestMinutes(db, b.alt.key, nil, s)
+                b.unlockExtra = need
+                b.questMinutes = (b.questMinutes or 0) + need * per
+            end
+            -- stable reorder: Special Assignments after the zone's other quests
+            local normal, sa = {}, {}
+            for _, q in ipairs(b.quests) do
+                if q.special then
+                    q.unlockNeed = need > 0 and need or nil
+                    sa[#sa + 1] = q
+                else
+                    normal[#normal + 1] = q
+                end
+            end
+            for _, q in ipairs(sa) do normal[#normal + 1] = q end
+            b.quests = normal
+        end
+    end
+
+    for _, b in ipairs(bundles) do
+        b.minutes = (b.questMinutes or 0) + travel
+        b.urgent = b.urgentGold > 0
+        -- tiers: 2 = urgent run (Step 0); 1 = Special Assignment run (weekly
+        -- cache with crests/gear, worth more than its direct gold shows);
+        -- 0 = everything else
+        b.tier = b.urgentRun and 2 or (b.special and 1) or 0
+        b.isMax = IsMax(b.alt.char)
+        local tierGold = b.gold
+        if b.tier == 1 then tierGold = b.urgentGold + (b.specialGold or 0) end
+        b.rate = tierGold / max(b.minutes, 1e-6)
+    end
+
+    -- 2. greedy ordering: urgent first, then gold/min; ties favour alts that
+    --    are already logged in, then the alt sort order.
+    local remaining = bundles
+    local loggedIn, allLogged = {}, {}
+    local spent = 0
+    local stepByKey = {}
+    local altAll = {} -- key -> { gold, minutes } if one character did everything
+
+    while #remaining > 0 do
+        local bestI = 1
+        for i = 2, #remaining do
+            if Better(remaining[i], remaining[bestI], loggedIn) then bestI = i end
+        end
+        local b = table.remove(remaining, bestI)
+        local key = b.alt.key
+
+        -- all-in totals (ignore budget)
+        local allLogin = allLogged[key] and 0 or loginCost
+        allLogged[key] = true
+        totals.allGold = totals.allGold + b.gold
+        totals.allMinutes = totals.allMinutes + b.minutes + allLogin
+        local aa = altAll[key]
+        if not aa then aa = { gold = 0, minutes = 0, alt = b.alt }; altAll[key] = aa end
+        aa.gold = aa.gold + b.gold
+        aa.minutes = aa.minutes + b.minutes + allLogin
+
+        -- budget
+        local cost = b.minutes + (loggedIn[key] and 0 or loginCost)
+        local later = budget > 0 and (spent + cost > budget)
+
+        local section = b.urgentRun and plan.urgent.steps or plan.steps
+        local sk = (b.urgentRun and "u|" or "n|") .. key
+        local step = stepByKey[sk]
+        if not step then
+            local c = b.alt.char
+            step = {
+                charKey = key,
+                charName = c.name or key,
+                class = c.class,
+                level = c.level or 0,
+                isMax = IsMax(c),
+                urgent = b.urgentRun or nil,
+                minutes = 0, gold = 0, goldLater = 0,
+                bundles = {},
+            }
+            stepByKey[sk] = step
+            section[#section + 1] = step
+        end
+
+        if later then
+            step.goldLater = step.goldLater + b.gold
+            totals.goldLater = totals.goldLater + b.gold
+            if b.urgent then
+                for _, q in ipairs(b.quests) do
+                    if q.urgent then totals.overBudgetQuests = totals.overBudgetQuests + 1 end
+                end
+            end
+        else
+            spent = spent + cost
+            loggedIn[key] = true
+            step.minutes = step.minutes + cost
+            step.gold = step.gold + b.gold
+            totals.gold = totals.gold + b.gold
+            totals.minutes = totals.minutes + cost
+        end
+
+        step.bundles[#step.bundles + 1] = {
+            zone = b.zone,
+            mapID = b.mapID,
+            minutes = b.minutes,
+            gold = b.gold,
+            urgent = b.urgent,
+            special = b.special,
+            unlockExtra = b.unlockExtra,
+            later = later,
+            overBudget = later and b.urgent or false,
+            quests = b.quests,
+        }
+    end
+
+    do
+        local u = plan.urgent
+        u.gold, u.minutes, u.goldLater, u.quests = 0, 0, 0, 0
+        for _, step in ipairs(u.steps) do
+            u.gold = u.gold + step.gold
+            u.minutes = u.minutes + step.minutes
+            u.goldLater = u.goldLater + step.goldLater
+            for _, b in ipairs(step.bundles) do u.quests = u.quests + #b.quests end
+        end
+    end
+
+    -- 3. advice
+    local advice = plan.advice
+    if #alts == 0 then
+        advice[#advice + 1] = "No eligible alts yet. Log in on each alt (max level by default) so its world quests and completions get recorded."
+    end
+    local hidden, hiddenBy = Planner.HiddenByFilters(db, now, s)
+    totals.hiddenByFilters = hidden
+    if hidden > 0 then
+        local parts = {}
+        for name, n in pairs(hiddenBy) do parts[#parts + 1] = name .. " " .. n end
+        table.sort(parts)
+        advice[#advice + 1] = string.format(
+            "%d gold %s hidden by your filters (%s) - change in Options.",
+            hidden, hidden == 1 and "quest" or "quests", table.concat(parts, ", "))
+    end
+    if #cands == 0 and hidden == 0 then
+        advice[#advice + 1] = "No gold world quests known yet. Log in and run /gwq scan."
+    end
+
+    if totals.urgentQuestCount > 0 then
+        local n = totals.urgentQuestCount
+        advice[#advice + 1] = string.format(
+            "%d gold %s within %gh (%s, %d %s): do these first (Step 0).",
+            n, n == 1 and "quest expires" or "quests expire", s.urgentHours,
+            GoldText(totals.urgentGold), totals.urgentAlts,
+            totals.urgentAlts == 1 and "alt" or "alts")
+    end
+
+    local saCount = 0
+    for _, c in ipairs(cands) do
+        if c.q.special then saCount = saCount + 1 end
+    end
+    totals.specialCount = saCount
+    if saCount > 0 then
+        advice[#advice + 1] = string.format(
+            "%d Special %s active (weekly cache; each alt unlocks it with world quests in its zone).",
+            saCount, saCount == 1 and "Assignment" or "Assignments")
+    end
+
+    if totals.allGold > 0 then
+        local perHour = totals.allMinutes > 0 and (totals.allGold / totals.allMinutes * 60) or 0
+        advice[#advice + 1] = string.format(
+            "Every gold WQ on every alt: ~%s in ~%s (~%s/hour).",
+            GoldText(totals.allGold), Planner.FormatMinutes(totals.allMinutes), GoldText(perHour))
+
+        local best
+        for _, aa in pairs(altAll) do
+            if not best
+                or aa.gold > best.gold
+                or (aa.gold == best.gold and aa.minutes < best.minutes)
+                or (aa.gold == best.gold and aa.minutes == best.minutes and aa.alt.index < best.alt.index) then
+                best = aa
+            end
+        end
+        if best then
+            advice[#advice + 1] = string.format(
+                "Best single character: %s (~%s, ~%s).",
+                best.alt.char.name or best.alt.key, GoldText(best.gold), Planner.FormatMinutes(best.minutes))
+        end
+    end
+
+    if budget > 0 and totals.allGold > 0 then
+        local line = string.format("Within your %d-min budget: ~%s.", Round(budget), GoldText(totals.gold))
+        if totals.goldLater <= 0 then
+            line = line .. " Everything fits."
+        elseif totals.overBudgetQuests > 0 then
+            line = line .. string.format(" %d urgent %s will expire unfinished.",
+                totals.overBudgetQuests, totals.overBudgetQuests == 1 and "quest" or "quests")
+        else
+            line = line .. " Remaining quests last long enough for later sessions."
+        end
+        advice[#advice + 1] = line
+    end
+
+    local staleShown, staleTotal = 0, 0
+    for _, a in ipairs(alts) do
+        local ls = a.char.lastScan
+        if not ls or (now - ls) > STALE_SECONDS then
+            staleTotal = staleTotal + 1
+            if staleShown < 3 then
+                staleShown = staleShown + 1
+                advice[#advice + 1] = string.format("Log in %s to refresh its completions.",
+                    a.char.name or a.key)
+            end
+        end
+    end
+    if staleTotal > staleShown then
+        advice[#advice + 1] = string.format("...and %d more alts have stale data.", staleTotal - staleShown)
+    end
+
+    return plan
+end

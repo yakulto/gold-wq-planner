@@ -1,0 +1,1422 @@
+-- UI.lua
+-- Main window (Plan / Quests / Alts / Options), Blizzard settings entry, LDB launcher.
+local ADDON, ns = ...
+local UI = {}
+ns.UI = UI
+
+local floor, max, ceil = math.floor, math.max, math.ceil
+
+local FRAME_W, FRAME_H = 720, 520
+local ROW_H = 18
+local TAB_NAMES = { "Plan", "Quests", "Alts", "Options" }
+
+local frame
+local tabButtons, panels = {}, {}
+local currentTab = 1
+local dirty = false
+
+local COLOR_WHITE = { 1, 1, 1 }
+local COLOR_GREY = { 0.5, 0.5, 0.5 }
+local COLOR_RED = { 1, 0.3, 0.3 }
+local COLOR_GOLD = { 1, 0.82, 0 }
+
+-- Optional skinning hook (set by ElvUI.lua). Never errors.
+local function skin(kind, widget)
+    if ns.Skin then pcall(ns.Skin, kind, widget) end
+    return widget
+end
+
+local function ClassColored(class, text)
+    local c = RAID_CLASS_COLORS and class and RAID_CLASS_COLORS[class]
+    if c then
+        return string.format("|cff%02x%02x%02x%s|r",
+            floor(c.r * 255 + 0.5), floor(c.g * 255 + 0.5), floor(c.b * 255 + 0.5), text)
+    end
+    return text
+end
+
+local function SetColor(fs, color)
+    fs:SetTextColor(color[1], color[2], color[3])
+end
+
+local COLOR_GREEN = { 0.3, 1, 0.3 }
+
+-- 200 -> "3m 20s", 45 -> "45s", nil/invalid -> em dash
+local function FormatDuration(seconds)
+    if type(seconds) ~= "number" or seconds <= 0 then return "\226\128\148" end
+    local t = floor(seconds + 0.5)
+    if t < 60 then return t .. "s" end
+    local m, sec = floor(t / 60), t % 60
+    if sec > 0 then return string.format("%dm %ds", m, sec) end
+    return m .. "m"
+end
+
+StaticPopupDialogs["GOLDWQPLANNER_RESET_TIMES"] = {
+    text = "Gold WQ Planner: delete all measured quest times?",
+    button1 = YES,
+    button2 = NO,
+    OnAccept = function()
+        if ns.Timing and ns.Timing.Reset then ns.Timing.Reset() end
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+StaticPopupDialogs["GOLDWQPLANNER_FORGET_ALT"] = {
+    text = "Forget %s? Its saved quests and timings are deleted.",
+    button1 = YES,
+    button2 = NO,
+    OnAccept = function(_, data)
+        if data and ns.db and ns.db.chars then
+            ns.db.chars[data] = nil
+            ns:Fire("DATA_UPDATED")
+        end
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+---------------------------------------------------------------------------
+-- Display helpers
+---------------------------------------------------------------------------
+local SA_PREFIX = "Special Assignment: "
+
+-- Shortened title for Special Assignments (q.title itself is never changed).
+local function DisplayTitle(q)
+    local t = q.title or ""
+    if q.special then
+        if t:sub(1, #SA_PREFIX) == SA_PREFIX then t = t:sub(#SA_PREFIX + 1) end
+        return "|cff66ccffSA|r " .. t
+    end
+    return t
+end
+
+-- "~45 min" / "~16h 43m"
+local function MinText(m)
+    return "~" .. ns.Planner.FormatMinutes(m or 0)
+end
+
+-- gold, plus the weekly cache when a Special Assignment is involved
+local function GoldOrCache(gold, hasSA)
+    gold = gold or 0
+    if hasSA then
+        if gold > 0 then return ns.Planner.GoldText(gold) .. " + cache" end
+        return "cache"
+    end
+    return ns.Planner.GoldText(gold)
+end
+
+local function StepHasSpecial(step)
+    for _, b in ipairs(step.bundles or {}) do
+        if b.special then return true end
+    end
+    return false
+end
+
+-- Map-pin atlas for "click sets a waypoint" rows; false -> text fallback.
+local PIN_ATLAS -- nil = not resolved yet
+local PIN_FALLBACK = "\194\187 " -- "» "
+local function AtlasExists(name)
+    if C_Texture and C_Texture.GetAtlasInfo then
+        local ok, info = pcall(C_Texture.GetAtlasInfo, name)
+        return ok and info ~= nil
+    end
+    return true
+end
+local function ResolvePinAtlas(tex)
+    if PIN_ATLAS ~= nil then return end
+    PIN_ATLAS = false
+    for _, name in ipairs({ "Waypoint-MapPin-Untracked", "Waypoint-MapPin-Tracked" }) do
+        if AtlasExists(name) and pcall(tex.SetAtlas, tex, name) then
+            PIN_ATLAS = name
+            return
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Waypoint
+---------------------------------------------------------------------------
+local function SetWaypoint(q)
+    if not (q.mapID and q.x and q.y) then
+        ns.print("No location stored for this quest.")
+        return
+    end
+    local ok = pcall(function()
+        if not (C_Map and C_Map.SetUserWaypoint and UiMapPoint) then error("unavailable") end
+        if C_Map.CanSetUserWaypointOnMap and not C_Map.CanSetUserWaypointOnMap(q.mapID) then
+            error("cannot set on this map")
+        end
+        C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(q.mapID, q.x, q.y))
+        if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+            C_SuperTrack.SetSuperTrackedUserWaypoint(true)
+        end
+    end)
+    if ok then
+        ns.print("Waypoint set: " .. tostring(q.title))
+    else
+        ns.print("Could not set a waypoint for this quest.")
+    end
+end
+
+---------------------------------------------------------------------------
+-- Virtualised list: only enough rows to fill the view are ever created.
+---------------------------------------------------------------------------
+local function NewList(parent, createRow, updateRow)
+    local list = { data = {}, rows = {} }
+    local scroll = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
+    local child = CreateFrame("Frame", nil, scroll)
+    child:SetSize(1, 1)
+    scroll:SetScrollChild(child)
+    list.scroll, list.child = scroll, child
+    skin("scroll", scroll)
+
+    function list:Layout()
+        local count = #self.data
+        child:SetHeight(max(count * ROW_H, 1))
+        local viewH = scroll:GetHeight() or 0
+        if viewH <= 0 then viewH = FRAME_H end
+        local need = ceil(viewH / ROW_H) + 2
+        while #self.rows < need do
+            local r = createRow(child)
+            r:SetHeight(ROW_H)
+            self.rows[#self.rows + 1] = r
+        end
+        local first = floor((scroll:GetVerticalScroll() or 0) / ROW_H)
+        for i, r in ipairs(self.rows) do
+            local idx = first + i
+            local d = self.data[idx]
+            if d then
+                local y = -(idx - 1) * ROW_H
+                r:ClearAllPoints()
+                r:SetPoint("TOPLEFT", child, "TOPLEFT", 0, y)
+                r:SetPoint("TOPRIGHT", child, "TOPRIGHT", 0, y)
+                updateRow(r, d, idx)
+                r:Show()
+            else
+                r:Hide()
+            end
+        end
+    end
+
+    function list:SetData(data)
+        self.data = data
+        self:Layout()
+    end
+
+    scroll:HookScript("OnVerticalScroll", function() list:Layout() end)
+    scroll:SetScript("OnSizeChanged", function(_, w)
+        child:SetWidth(max((w or 1), 1))
+        list:Layout()
+    end)
+    return list
+end
+
+---------------------------------------------------------------------------
+-- Fixed column header row with a thin separator underneath.
+-- cols = { { x, width, justify, text }, ... }; caller anchors the returned frame.
+---------------------------------------------------------------------------
+local HEADER_H = 14
+local function CreateHeaderRow(parent, cols)
+    local h = CreateFrame("Frame", nil, parent)
+    h:SetHeight(HEADER_H)
+    for _, c in ipairs(cols) do
+        local f = h:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        f:SetPoint("LEFT", h, "LEFT", c[1], 0)
+        f:SetWidth(c[2])
+        f:SetJustifyH(c[3])
+        f:SetWordWrap(false)
+        f:SetText(c[4])
+    end
+    local line = h:CreateTexture(nil, "ARTWORK")
+    line:SetColorTexture(1, 0.82, 0, 0.35)
+    line:SetHeight(1)
+    line:SetPoint("BOTTOMLEFT", h, "BOTTOMLEFT", 0, -2)
+    line:SetPoint("BOTTOMRIGHT", h, "BOTTOMRIGHT", 0, -2)
+    return h
+end
+
+---------------------------------------------------------------------------
+-- Column rows (Plan and Quests tabs)
+-- c1 title | c2 zone | c3 gold | c4 time | c5 est/avg time | c6 done
+---------------------------------------------------------------------------
+local function CreateColumnRow(parent)
+    local r = CreateFrame("Button", nil, parent)
+    r:RegisterForClicks("LeftButtonUp")
+    r.bg = r:CreateTexture(nil, "BACKGROUND")
+    r.bg:SetAllPoints()
+    r.bg:SetColorTexture(1, 1, 1, 0)
+    r.hl = r:CreateTexture(nil, "HIGHLIGHT")
+    r.hl:SetAllPoints()
+    r.hl:SetColorTexture(1, 1, 1, 0.08)
+
+    local function fs(x, w, justify)
+        local f = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        f:SetPoint("LEFT", r, "LEFT", x, 0)
+        f:SetWidth(w)
+        f:SetJustifyH(justify)
+        f:SetWordWrap(false)
+        return f
+    end
+    r.c1 = fs(4, 230, "LEFT")
+    r.c2 = fs(238, 110, "LEFT")
+    r.c3 = fs(352, 84, "RIGHT")
+    r.c4 = fs(442, 70, "RIGHT")
+    r.c5 = fs(518, 66, "RIGHT")
+    r.c6 = fs(588, 50, "RIGHT")
+
+    r.icon = r:CreateTexture(nil, "ARTWORK")
+    r.icon:SetSize(12, 12)
+    r.icon:SetPoint("LEFT", r, "LEFT", 4, 0)
+    r.icon:Hide()
+
+    r.pin = r:CreateTexture(nil, "OVERLAY")
+    r.pin:SetSize(12, 12)
+    ResolvePinAtlas(r.pin)
+    if PIN_ATLAS then r.pin:SetAtlas(PIN_ATLAS) end
+    r.pin:Hide()
+
+    r:SetScript("OnClick", function(self)
+        if self.onClick then self.onClick() end
+    end)
+    r:SetScript("OnEnter", function(self)
+        if self.tip then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(self.tip[1], 1, 1, 1)
+            if self.tip[2] then GameTooltip:AddLine(self.tip[2], 0.8, 0.8, 0.8, true) end
+            GameTooltip:Show()
+        end
+    end)
+    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return r
+end
+
+local function ResetColumnRow(r)
+    r.onClick, r.tip = nil, nil
+    r.icon:Hide()
+    r.icon:ClearAllPoints()
+    r.icon:SetPoint("LEFT", r, "LEFT", 4, 0)
+    r.pin:Hide()
+    r.pin:ClearAllPoints()
+    r.pin:SetPoint("LEFT", r, "LEFT", 14, 0)
+    r.c1:ClearAllPoints()
+    r.c1:SetPoint("LEFT", r, "LEFT", 4, 0)
+    r.c1:SetWidth(230)
+    SetColor(r.c2, COLOR_WHITE)
+    -- clear every column: rows are recycled, and alt/zone rows don't write
+    -- c4 (Time left), so old quest times showed through on them
+    r.c1:SetText("")
+    r.c2:SetText("")
+    r.c3:SetText("")
+    r.c4:SetText("")
+    r.c5:SetText("")
+    r.c6:SetText("")
+    r.bg:SetColorTexture(1, 1, 1, 0)
+    SetColor(r.c1, COLOR_WHITE)
+    SetColor(r.c5, COLOR_WHITE)
+    SetColor(r.c3, COLOR_GOLD)
+    SetColor(r.c4, COLOR_WHITE)
+end
+
+-- Shows the waypoint pin at x; returns the text prefix to use when no pin
+-- atlas exists ("" when the pin texture is shown).
+local function ShowPin(r, x)
+    if PIN_ATLAS then
+        r.pin:ClearAllPoints()
+        r.pin:SetPoint("LEFT", r, "LEFT", x, 0)
+        r.pin:Show()
+        return ""
+    end
+    return PIN_FALLBACK
+end
+
+---------------------------------------------------------------------------
+-- Plan tab
+---------------------------------------------------------------------------
+local planPanel
+
+local ICON_PLUS = "Interface\\Buttons\\UI-PlusButton-Up"
+local ICON_MINUS = "Interface\\Buttons\\UI-MinusButton-Up"
+local BULLET = "\226\128\162"
+local DOT = "\194\183"
+local DASH = "\226\128\148"
+
+-- Collapsed state is stored per character key in ns.db.ui.collapsed.
+local function GetCollapsed()
+    local u = ns.db and ns.db.ui
+    if not u then return {} end
+    if type(u.collapsed) ~= "table" then u.collapsed = {} end
+    return u.collapsed
+end
+
+local function QuestWord(n)
+    return n .. (n == 1 and " quest" or " quests")
+end
+
+local URGENT_KEY = "__urgent" -- collapse key of the Step 0 section
+
+-- Collapse key for an alt row: regular steps use the charKey (kept from
+-- earlier versions), Step 0 alts get their own key.
+local function AltKey(step)
+    return step.urgent and ("u|" .. step.charKey) or step.charKey
+end
+
+local function AddStepRows(rows, step, label, zonePrefix, collapsed)
+    local key = AltKey(step)
+    local isCollapsed = collapsed[key] and true or false
+    local count = 0
+    for _, b in ipairs(step.bundles) do count = count + #b.quests end
+    rows[#rows + 1] = { kind = "alt", step = step, label = label, key = key,
+                        count = count, collapsed = isCollapsed }
+    if isCollapsed then return end
+    for j, b in ipairs(step.bundles) do
+        rows[#rows + 1] = { kind = "zone", step = step, bundle = b,
+                            label = zonePrefix .. "." .. j, count = #b.quests }
+        for _, q in ipairs(b.quests) do
+            rows[#rows + 1] = { kind = "quest", step = step, bundle = b, quest = q }
+        end
+    end
+end
+
+-- Expanded Step 0 quests (collapsed by default): ns.db.ui.expandedUrgent[questID]
+local function GetExpandedUrgent()
+    local u = ns.db and ns.db.ui
+    if not u then return {} end
+    if type(u.expandedUrgent) ~= "table" then u.expandedUrgent = {} end
+    return u.expandedUrgent
+end
+
+-- Step 0 steps are per alt; regroup them per quest.
+local function BuildUrgentQuests(urgentSteps)
+    local list, byId = {}, {}
+    for _, step in ipairs(urgentSteps or {}) do
+        for _, b in ipairs(step.bundles or {}) do
+            for _, q in ipairs(b.quests or {}) do
+                local e = byId[q.questID]
+                if not e then
+                    e = {
+                        questID = q.questID, title = q.title, zone = b.zone, gold = q.gold,
+                        expiresAt = q.expiresAt, special = q.special, mapID = q.mapID,
+                        x = q.x, y = q.y, unlockNeed = q.unlockNeed, alts = {}, total = 0,
+                    }
+                    byId[q.questID] = e
+                    list[#list + 1] = e
+                end
+                local late = b.later and true or false
+                e.alts[#e.alts + 1] = {
+                    charKey = step.charKey, charName = step.charName, class = step.class,
+                    level = step.level, minutes = q.minutes, timeSource = q.timeSource, quest = q,
+                    later = late, overBudget = b.overBudget and true or false,
+                }
+                -- totals and the ×k multiplier count only alts within the daily budget
+                if late then
+                    e.lateCount = (e.lateCount or 0) + 1
+                else
+                    e.inBudget = (e.inBudget or 0) + 1
+                    e.total = e.total + (type(q.minutes) == "number" and q.minutes or 0)
+                end
+            end
+        end
+    end
+    table.sort(list, function(a, b)
+        if (a.expiresAt or 0) ~= (b.expiresAt or 0) then return (a.expiresAt or 0) < (b.expiresAt or 0) end
+        if (a.title or "") ~= (b.title or "") then return (a.title or "") < (b.title or "") end
+        return (a.questID or 0) < (b.questID or 0)
+    end)
+    return list
+end
+
+local function BuildPlanRows(plan)
+    local rows = {}
+    local collapsed = GetCollapsed()
+    local urgent = plan.urgent
+    local expanded = GetExpandedUrgent()
+    if urgent and #urgent.steps > 0 then
+        local uqList = BuildUrgentQuests(urgent.steps)
+        -- forget expanded state of quests no longer in Step 0
+        local live = {}
+        for _, uq in ipairs(uqList) do live[uq.questID] = true end
+        for id in pairs(expanded) do
+            if not live[id] then expanded[id] = nil end
+        end
+        local isCollapsed = collapsed[URGENT_KEY] and true or false
+        rows[#rows + 1] = { kind = "section", urgent = urgent, collapsed = isCollapsed,
+                            count = #uqList }
+        if not isCollapsed then
+            for i, uq in ipairs(uqList) do
+                local isExp = expanded[uq.questID] and true or false
+                rows[#rows + 1] = { kind = "uquest", uq = uq, label = "0." .. i, expanded = isExp }
+                if isExp then
+                    for _, a in ipairs(uq.alts) do
+                        rows[#rows + 1] = { kind = "ualt", uq = uq, alt = a }
+                    end
+                end
+            end
+        end
+    else
+        for id in pairs(expanded) do expanded[id] = nil end
+    end
+    for n, step in ipairs(plan.steps) do
+        AddStepRows(rows, step, "Step " .. n, tostring(n), collapsed)
+    end
+    return rows
+end
+
+local function UpdatePlanRow(r, d)
+    ResetColumnRow(r)
+    local now = ns.now()
+    local step, b = d.step, d.bundle
+    local function toggle(key)
+        return function()
+            local c = GetCollapsed()
+            if c[key] then c[key] = nil else c[key] = true end
+            UI.Refresh()
+        end
+    end
+    if d.kind == "section" then
+        local u = d.urgent
+        local hours = ns.Planner.GetSettings(ns.db).urgentHours
+        r.icon:SetTexture(d.collapsed and ICON_PLUS or ICON_MINUS)
+        r.icon:Show()
+        r.c1:ClearAllPoints()
+        r.c1:SetPoint("LEFT", r, "LEFT", 20, 0)
+        r.c1:SetWidth(214)
+        r.c1:SetText(string.format("|cffff5050Step 0 %s Urgent|r (expiring within %gh)", DASH, hours))
+        -- distinct quests (rows below), shown only when more than one
+        r.c2:SetText((d.count or 0) > 1 and QuestWord(d.count) or "")
+        SetColor(r.c2, COLOR_GREY)
+        r.c3:SetText(ns.Planner.GoldText(u.gold or 0))
+        r.c5:SetText(MinText(u.minutes))
+        r.bg:SetColorTexture(1, 0.2, 0.2, 0.18)
+        r.tip = { "Do these first", "Quests that expire soon, for every alt that still needs them. " ..
+            "Each alt's other quests are in the steps below." }
+        r.onClick = toggle(URGENT_KEY)
+    elseif d.kind == "uquest" then
+        local uq = d.uq
+        local k = #uq.alts
+        r.icon:ClearAllPoints()
+        r.icon:SetPoint("LEFT", r, "LEFT", 16, 0)
+        r.icon:SetTexture(d.expanded and ICON_MINUS or ICON_PLUS)
+        r.icon:Show()
+        r.c1:ClearAllPoints()
+        r.c1:SetPoint("LEFT", r, "LEFT", 32, 0)
+        r.c1:SetWidth(202)
+        r.c1:SetText(d.label .. "  " .. DisplayTitle(uq) .. "  |cffaaaaaa" .. DOT .. "  " ..
+            tostring(uq.zone or "") .. "|r")
+        if k == 1 then
+            r.c2:SetText(ClassColored(uq.alts[1].class, uq.alts[1].charName or "?"))
+        else
+            r.c2:SetText(k .. " alts")
+            SetColor(r.c2, COLOR_GREY)
+        end
+        local kIn = uq.inBudget or 0
+        local reward = ns.Planner.RewardText(uq)
+        if kIn > 1 and reward ~= "cache" then reward = reward .. " \195\151" .. kIn end
+        r.c3:SetText(reward)
+        r.c4:SetText(ns.FormatTimeLeft((uq.expiresAt or now) - now))
+        SetColor(r.c4, COLOR_RED)
+        r.c5:SetText(MinText(uq.total))
+        r.bg:SetColorTexture(1, 0.2, 0.2, 0.08)
+        if kIn == 0 then
+            -- every alt that needs it is past the daily budget
+            SetColor(r.c1, COLOR_GREY); SetColor(r.c3, COLOR_GREY); SetColor(r.c5, COLOR_GREY)
+        end
+        local names = {}
+        for _, a in ipairs(uq.alts) do
+            names[#names + 1] = ClassColored(a.class, a.charName or "?") ..
+                (a.later and " |cffff5050(over budget)|r" or "")
+        end
+        local lines = { tostring(uq.zone or "") }
+        if (uq.lateCount or 0) > 0 then
+            lines[#lines + 1] = string.format("|cffff5050%d %s past your daily budget: will expire unfinished.|r",
+                uq.lateCount, uq.lateCount == 1 and "alt is" or "alts are")
+        end
+        if uq.special and uq.unlockNeed then
+            lines[#lines + 1] = string.format("Complete %d more world quests in %s to unlock.",
+                uq.unlockNeed, tostring(uq.zone or "?"))
+        end
+        lines[#lines + 1] = table.concat(names, ", ")
+        r.tip = { uq.title or "", table.concat(lines, "\n") }
+        local id = uq.questID
+        r.onClick = function()
+            local e = GetExpandedUrgent()
+            if e[id] then e[id] = nil else e[id] = true end
+            UI.Refresh()
+        end
+    elseif d.kind == "ualt" then
+        local a = d.alt
+        local own = a.charKey == ns.charKey
+        local lead = ""
+        if own and a.quest and a.quest.mapID and a.quest.x and a.quest.y then
+            lead = ShowPin(r, 20)
+        end
+        r.c1:ClearAllPoints()
+        r.c1:SetPoint("LEFT", r, "LEFT", 34, 0)
+        r.c1:SetWidth(200)
+        r.c1:SetText(lead .. ClassColored(a.class, a.charName or "?") ..
+            (own and "  |cff55ff55(you)|r" or "") ..
+            (a.later and "  |cffff5050(over budget)|r" or ""))
+        if type(a.minutes) == "number" then
+            r.c5:SetText("~" .. max(1, floor(a.minutes + 0.5)) .. "m" ..
+                (a.timeSource == "setting" and "*" or ""))
+        end
+        if a.later then SetColor(r.c5, COLOR_GREY) end
+        if own then
+            r.tip = { d.uq.title or "", "Click to set a map waypoint." }
+            r.onClick = function() SetWaypoint(a.quest) end
+        else
+            r.tip = { d.uq.title or "", "Waypoints can only be set while logged in on " ..
+                tostring(a.charName) .. "." }
+        end
+    elseif d.kind == "alt" then
+        local you = (step.charKey == ns.charKey) and "  |cff55ff55(you)|r" or ""
+        local indent = step.urgent and 12 or 0
+        r.icon:ClearAllPoints()
+        r.icon:SetPoint("LEFT", r, "LEFT", 4 + indent, 0)
+        r.icon:SetTexture(d.collapsed and ICON_PLUS or ICON_MINUS)
+        r.icon:Show()
+        r.c1:ClearAllPoints()
+        r.c1:SetPoint("LEFT", r, "LEFT", 20 + indent, 0)
+        r.c1:SetWidth(214 - indent)
+        r.c1:SetText(d.label .. " " .. DASH .. " " .. ClassColored(step.class, step.charName) ..
+            "  |cffaaaaaaLv " .. tostring(step.level) .. "|r" .. you)
+        r.c2:SetText(d.count > 1 and QuestWord(d.count) or "")
+        SetColor(r.c2, COLOR_GREY)
+        r.c3:SetText(GoldOrCache(step.gold, StepHasSpecial(step)))
+        r.c5:SetText(MinText(step.minutes))
+        if step.urgent then
+            r.bg:SetColorTexture(1, 0.2, 0.2, 0.08)
+        else
+            r.bg:SetColorTexture(1, 0.82, 0, 0.10)
+        end
+        r.tip = { d.collapsed and "Click to expand" or "Click to collapse",
+            "Shows or hides this character's zones and quests." }
+        r.onClick = toggle(d.key)
+    elseif d.kind == "zone" then
+        local label = "   " .. d.label .. "  " .. b.zone
+        if b.overBudget then
+            label = label .. "  |cffff5050(will expire - over budget)|r"
+        elseif b.later then
+            label = label .. "  (later)"
+        elseif b.urgent and not step.urgent then
+            label = label .. "  |cffff5050(urgent)|r"
+        end
+        r.c1:SetText(label)
+        r.c2:SetText(d.count > 1 and QuestWord(d.count) or "")
+        SetColor(r.c2, COLOR_GREY)
+        r.c3:SetText(GoldOrCache(b.gold, b.special))
+        r.c5:SetText(MinText(b.minutes))
+        if b.later then
+            SetColor(r.c1, COLOR_GREY); SetColor(r.c3, COLOR_GREY); SetColor(r.c5, COLOR_GREY)
+        end
+    else
+        local q = d.quest
+        local title = DisplayTitle(q)
+        if q.unlockNeed then
+            title = title .. string.format("  |cffff9933+%d to unlock|r", q.unlockNeed)
+        end
+        local own = step.charKey == ns.charKey
+        local lead = "        "
+        if own and q.mapID and q.x and q.y then
+            local fb = ShowPin(r, 14)
+            if fb ~= "" then
+                lead = "      " .. fb
+            else
+                -- pin icon shown: indent by anchor, not spaces (font widths
+                -- vary, e.g. with ElvUI fonts, so spaces could overlap the pin)
+                lead = ""
+                r.c1:ClearAllPoints()
+                r.c1:SetPoint("LEFT", r, "LEFT", 30, 0)
+                r.c1:SetWidth(204)
+            end
+        end
+        r.c1:SetText(lead .. title)
+        r.c3:SetText(ns.Planner.RewardText(q))
+        r.c4:SetText(ns.FormatTimeLeft(q.expiresAt - now))
+        if type(q.minutes) == "number" then
+            r.c5:SetText("~" .. max(1, floor(q.minutes + 0.5)) .. "m" ..
+                (q.timeSource == "setting" and "*" or ""))
+        end
+        if b.later then
+            SetColor(r.c1, COLOR_GREY); SetColor(r.c3, COLOR_GREY); SetColor(r.c4, COLOR_GREY)
+            SetColor(r.c5, COLOR_GREY)
+        elseif q.urgent then
+            SetColor(r.c1, COLOR_RED); SetColor(r.c4, COLOR_RED)
+        end
+        local lines = {}
+        if q.special and q.unlockNeed then
+            lines[#lines + 1] = string.format("Complete %d more world quests in %s to unlock.",
+                q.unlockNeed, tostring(b.zone or "?"))
+        end
+        if own then
+            lines[#lines + 1] = "Click to set a map waypoint."
+            r.onClick = function() SetWaypoint(q) end
+        else
+            lines[#lines + 1] = "Waypoints can only be set while logged in on " .. step.charName .. "."
+        end
+        r.tip = { q.title, table.concat(lines, "\n") }
+    end
+end
+
+local MAX_TIPS = 4       -- advice strings shown
+local MAX_TIP_LINES = 6  -- rendered lines (tips may wrap)
+local TIP_LINE_H = 12
+
+local function BuildPlanPanel(parent)
+    local p = CreateFrame("Frame", nil, parent)
+
+    -- Heading + totals (fixed at the top)
+    p.heading = p:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    p.heading:SetPoint("TOPLEFT", p, "TOPLEFT", 4, -2)
+    p.heading:SetText("Your route " .. DASH .. " do these in order")
+
+    p.totals = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    p.totals:SetPoint("TOPLEFT", p, "TOPLEFT", 4, -24)
+    p.totals:SetJustifyH("LEFT")
+
+    local function smallButton(text, x, onClick)
+        local b = skin("button", CreateFrame("Button", nil, p, "UIPanelButtonTemplate"))
+        b:SetSize(86, 18)
+        b:SetPoint("TOPRIGHT", p, "TOPRIGHT", x, -2)
+        b:SetText(text)
+        b:SetScript("OnClick", onClick)
+        return b
+    end
+    p.collapseAll = smallButton("Collapse all", -4, function()
+        -- collapses each alt (Step 0 stays open, showing its alts folded)
+        local c = GetCollapsed()
+        local plan = ns.GetPlan()
+        for _, step in ipairs(plan.steps) do c[AltKey(step)] = true end
+        for _, step in ipairs((plan.urgent and plan.urgent.steps) or {}) do c[AltKey(step)] = true end
+        local e = GetExpandedUrgent()
+        for k in pairs(e) do e[k] = nil end
+        UI.Refresh()
+    end)
+    p.expandAll = smallButton("Expand all", -94, function()
+        local c = GetCollapsed()
+        for k in pairs(c) do c[k] = nil end
+        local e = GetExpandedUrgent()
+        local plan = ns.GetPlan()
+        for _, uq in ipairs(BuildUrgentQuests(plan.urgent and plan.urgent.steps)) do
+            e[uq.questID] = true
+        end
+        UI.Refresh()
+    end)
+
+    -- Tips block (header is clickable: folds the advice lines)
+    p.tipsHeader = p:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    p.tipsHeader:Hide()
+    p.tipsIcon = p:CreateTexture(nil, "ARTWORK")
+    p.tipsIcon:SetSize(12, 12)
+    p.tipsIcon:Hide()
+    p.tipsButton = CreateFrame("Button", nil, p)
+    p.tipsButton:SetSize(120, 14)
+    p.tipsButton:Hide()
+    p.tipsButton:SetScript("OnClick", function()
+        local u = ns.db and ns.db.ui
+        if u then u.tipsCollapsed = (not u.tipsCollapsed) or nil end
+        UI.Refresh()
+    end)
+    p.tipsButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Click to show or hide the tips", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    p.tipsButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    p.advice = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    p.advice:SetJustifyH("LEFT")
+    p.advice:SetJustifyV("TOP")
+    p.advice:SetMaxLines(MAX_TIP_LINES)
+
+    p.legend = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    p.legend:SetTextColor(COLOR_GREY[1], COLOR_GREY[2], COLOR_GREY[3])
+    p.legend:SetText("* estimated from Options (not yet timed)")
+    p.legend:Hide()
+
+    -- Column headers (fixed, above the scrolling list)
+    p.header = CreateHeaderRow(p, {
+        { 4, 230, "LEFT", "Character / Zone / Quest" },
+        { 238, 110, "LEFT", "Quests" },
+        { 352, 84, "RIGHT", "Reward" },
+        { 442, 70, "RIGHT", "Time left" },
+        { 518, 66, "RIGHT", "Est." },
+    })
+
+    p.list = NewList(p, CreateColumnRow, UpdatePlanRow)
+
+    p.empty = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    p.empty:SetPoint("TOP", p.list.scroll, "TOP", 0, -40)
+    p.empty:SetWidth(460)
+    p.empty:SetJustifyH("CENTER")
+    SetColor(p.empty, COLOR_GREY)
+    p.empty:SetText("No plan yet " .. DASH .. " log in on your alts and run /gwq scan.")
+    p.empty:Hide()
+
+    function p:Refresh()
+        local plan = ns.GetPlan()
+        local steps = plan.steps or {}
+        local urgentSteps = (plan.urgent and plan.urgent.steps) or {}
+        local totals = plan.totals or {}
+
+        -- totals line + quest count (Step 0 and the regular steps)
+        local quests = 0
+        local starred = false
+        local alts, nalts = {}, 0
+        for _, list in ipairs({ urgentSteps, steps }) do
+            for _, step in ipairs(list) do
+                if not alts[step.charKey] then alts[step.charKey] = true; nalts = nalts + 1 end
+                for _, b in ipairs(step.bundles) do
+                    quests = quests + #b.quests
+                    for _, q in ipairs(b.quests) do
+                        if q.timeSource == "setting" then starred = true end
+                    end
+                end
+            end
+        end
+        local line = "Total: " .. ns.Planner.GoldText(totals.gold or 0) .. " in " ..
+            MinText(totals.minutes) .. " " .. DOT .. " " .. nalts ..
+            (nalts == 1 and " alt " or " alts ") .. DOT .. " " .. QuestWord(quests)
+        if (totals.goldLater or 0) > 0 then
+            line = line .. " " .. DOT .. " " .. ns.Planner.GoldText(totals.goldLater) .. " later"
+        end
+        self.totals:SetText(line)
+
+        -- Layout (offsets below the panel top): heading -2, totals -24, tips from -40
+        local y = -40
+        local tips = {}
+        for i = 1, math.min(MAX_TIPS, #(plan.advice or {})) do
+            tips[#tips + 1] = BULLET .. " " .. tostring(plan.advice[i])
+        end
+        if #tips > 0 then
+            local u = ns.db and ns.db.ui
+            local tipsCollapsed = u and u.tipsCollapsed and true or false
+            self.tipsButton:ClearAllPoints()
+            self.tipsButton:SetPoint("TOPLEFT", p, "TOPLEFT", 4, y)
+            self.tipsButton:Show()
+            self.tipsIcon:ClearAllPoints()
+            self.tipsIcon:SetPoint("LEFT", self.tipsButton, "LEFT", 0, 0)
+            self.tipsIcon:SetTexture(tipsCollapsed and ICON_PLUS or ICON_MINUS)
+            self.tipsIcon:Show()
+            self.tipsHeader:ClearAllPoints()
+            self.tipsHeader:SetPoint("LEFT", self.tipsButton, "LEFT", 16, 0)
+            self.tipsHeader:SetText("Tips (" .. #tips .. ")")
+            self.tipsHeader:Show()
+            y = y - 14
+            if tipsCollapsed then
+                self.advice:SetText("")
+                self.advice:Hide()
+                y = y - 4
+            else
+                self.advice:ClearAllPoints()
+                self.advice:SetPoint("TOPLEFT", p, "TOPLEFT", 4, y)
+                self.advice:SetPoint("TOPRIGHT", p, "TOPRIGHT", -4, y)
+                self.advice:SetText(table.concat(tips, "\n"))
+                -- long tips wrap: size to the real text height, capped
+                local h = math.min(self.advice:GetStringHeight() or 0, MAX_TIP_LINES * TIP_LINE_H + 2)
+                if h < TIP_LINE_H then h = #tips * TIP_LINE_H end
+                self.advice:SetHeight(h)
+                self.advice:Show()
+                y = y - h - 4
+            end
+        else
+            self.tipsHeader:Hide()
+            self.tipsIcon:Hide()
+            self.tipsButton:Hide()
+            self.advice:SetText("")
+            self.advice:Hide()
+        end
+
+        self.legend:ClearAllPoints()
+        self.legend:SetPoint("TOPLEFT", p, "TOPLEFT", 4, y)
+        self.legend:SetShown(starred)
+        if starred then y = y - 14 end
+
+        self.header:ClearAllPoints()
+        self.header:SetPoint("TOPLEFT", p, "TOPLEFT", 0, y)
+        self.header:SetPoint("TOPRIGHT", p, "TOPRIGHT", -26, y)
+        y = y - (HEADER_H + 4)
+
+        self.list.scroll:ClearAllPoints()
+        self.list.scroll:SetPoint("TOPLEFT", p, "TOPLEFT", 0, y)
+        self.list.scroll:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -26, 0)
+
+        local any = (#steps + #urgentSteps) > 0
+        self.empty:SetShown(not any)
+        self.expandAll:SetEnabled(any)
+        self.collapseAll:SetEnabled(any)
+        self.list:SetData(BuildPlanRows({ steps = steps, urgent = plan.urgent }))
+    end
+    return p
+end
+
+---------------------------------------------------------------------------
+-- Quests tab
+---------------------------------------------------------------------------
+local function UpdateQuestRow(r, d)
+    ResetColumnRow(r)
+    local now = ns.now()
+    local q = d.q
+    r.c1:SetText(q.title and DisplayTitle(q) or ("Quest " .. d.id))
+    r.c2:SetText(q.zone or "")
+    r.c3:SetText(ns.Planner.RewardText(q))
+    r.c4:SetText(ns.FormatTimeLeft(q.expiresAt - now))
+    local t = ns.db and ns.db.timing and ns.db.timing.quests and ns.db.timing.quests[d.id]
+    r.c5:SetText(FormatDuration(t and t.avg))
+    r.c6:SetText(d.done .. "/" .. d.eligible)
+    if d.urgent then
+        SetColor(r.c1, COLOR_RED); SetColor(r.c4, COLOR_RED)
+    end
+end
+
+local function BuildQuestsPanel(parent)
+    local p = CreateFrame("Frame", nil, parent)
+    local hdr = CreateHeaderRow(p, {
+        { 4, 230, "LEFT", "Quest" },
+        { 238, 110, "LEFT", "Zone" },
+        { 352, 84, "RIGHT", "Reward" },
+        { 442, 70, "RIGHT", "Time left" },
+        { 518, 66, "RIGHT", "Avg time" },
+        { 588, 50, "RIGHT", "Done" },
+    })
+    hdr:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -2)
+    hdr:SetPoint("TOPRIGHT", p, "TOPRIGHT", -26, -2)
+
+    p.list = NewList(p, CreateColumnRow, UpdateQuestRow)
+    p.list.scroll:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -22)
+    p.list.scroll:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -26, 0)
+
+    function p:Refresh()
+        self.list:SetData(ns.Planner.QuestStats(ns.db, ns.now()))
+    end
+    return p
+end
+
+---------------------------------------------------------------------------
+-- Alts tab
+---------------------------------------------------------------------------
+local STATUS_TEXT = {
+    locked = "No WQs seen (tick to add)",
+    excluded = "Excluded",
+    lowlevel = "Low level (off)",
+}
+
+local function CreateAltRow(parent)
+    local r = CreateFrame("Frame", nil, parent)
+    r.bg = r:CreateTexture(nil, "BACKGROUND")
+    r.bg:SetAllPoints()
+    r.bg:SetColorTexture(1, 1, 1, 0)
+
+    r.check = skin("check", CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate"))
+    r.check:SetSize(22, 22)
+    r.check:SetPoint("LEFT", r, "LEFT", 2, 0)
+    r.check:SetScript("OnClick", function(self)
+        local d = r.data
+        if d and ns.db.chars[d.key] then
+            ns.db.chars[d.key].include = self:GetChecked() and true or false
+            ns:Fire("DATA_UPDATED")
+        end
+    end)
+
+    local function fs(x, w, justify)
+        local f = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        f:SetPoint("LEFT", r, "LEFT", x, 0)
+        f:SetWidth(w)
+        f:SetJustifyH(justify)
+        f:SetWordWrap(false)
+        return f
+    end
+    r.name = fs(30, 140, "LEFT")
+    r.level = fs(174, 30, "RIGHT")
+    r.age = fs(210, 70, "LEFT")
+    r.remaining = fs(284, 84, "RIGHT")
+    r.speed = fs(376, 44, "RIGHT")
+    r.status = fs(428, 124, "LEFT")
+
+    local function button(x, text, onClick)
+        local b = skin("button", CreateFrame("Button", nil, r, "UIPanelButtonTemplate"))
+        b:SetSize(50, 18)
+        b:SetPoint("LEFT", r, "LEFT", x, 0)
+        b:SetText(text)
+        b:SetScript("OnClick", onClick)
+        return b
+    end
+    r.reset = button(560, "Reset", function()
+        local d = r.data
+        if d and ns.db.chars[d.key] then
+            ns.db.chars[d.key].include = nil
+            ns:Fire("DATA_UPDATED")
+        end
+    end)
+    r.forget = button(616, "Forget", function()
+        local d = r.data
+        if d then
+            local c = ns.db.chars[d.key]
+            StaticPopup_Show("GOLDWQPLANNER_FORGET_ALT", (c and c.name) or d.key, nil, d.key)
+        end
+    end)
+    r.forget:SetSize(44, 18)
+    -- quiet, muted label (no gold)
+    r.forget:SetNormalFontObject("GameFontDisableSmall")
+    r.forget:SetHighlightFontObject("GameFontHighlightSmall")
+    return r
+end
+
+local function UpdateAltRow(r, d)
+    r.data = d
+    local c = d.char
+    r.check:SetChecked(d.ok)
+    r.name:SetText(ClassColored(c.class, c.name or d.key))
+    r.level:SetText(tostring(c.level or "?"))
+    r.age:SetText(ns.FormatAge(c.lastScan))
+    r.remaining:SetText(ns.Planner.GoldText(d.remaining))
+    SetColor(r.remaining, COLOR_GOLD)
+    local tm = c.timing
+    if type(tm) == "table" and type(tm.n) == "number" and tm.n >= 3 and type(tm.ratio) == "number" then
+        r.speed:SetText(string.format("%.1fx", tm.ratio))
+        if tm.ratio < 0.9 then SetColor(r.speed, COLOR_GREEN)
+        elseif tm.ratio > 1.1 then SetColor(r.speed, COLOR_RED)
+        else SetColor(r.speed, COLOR_WHITE) end
+    else
+        r.speed:SetText("\226\128\148")
+        SetColor(r.speed, COLOR_GREY)
+    end
+    local status = d.ok and "In plan" or (STATUS_TEXT[d.reason] or "")
+    if not d.ok and d.reason == "locked" and c.scanEmpty then
+        status = "No data here - rescanning"
+    end
+    r.status:SetText(status)
+    SetColor(r.status, d.ok and COLOR_WHITE or COLOR_GREY)
+    r.reset:SetShown(c.include ~= nil)
+end
+
+local function BuildAltsPanel(parent)
+    local p = CreateFrame("Frame", nil, parent)
+
+    p.low = skin("check", CreateFrame("CheckButton", nil, p, "UICheckButtonTemplate"))
+    p.low:SetSize(24, 24)
+    p.low:SetPoint("TOPLEFT", p, "TOPLEFT", 0, 0)
+    p.lowText = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    p.lowText:SetPoint("LEFT", p.low, "RIGHT", 4, 0)
+    p.lowText:SetText("Include low-level alts (below max level) in the plan")
+    p.low:SetScript("OnClick", function(self)
+        ns.db.settings.includeLowLevel = self:GetChecked() and true or false
+        ns:Fire("DATA_UPDATED")
+    end)
+
+    local hdr = CreateHeaderRow(p, {
+        { 0, 28, "CENTER", "Use" },
+        { 30, 140, "LEFT", "Character" },
+        { 174, 30, "RIGHT", "Lv" },
+        { 210, 70, "LEFT", "Last scan" },
+        { 284, 84, "RIGHT", "Gold left" },
+        { 376, 44, "RIGHT", "Speed" },
+        { 428, 124, "LEFT", "Status" },
+    })
+    hdr:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -30)
+    hdr:SetPoint("TOPRIGHT", p, "TOPRIGHT", -26, -30)
+
+    p.list = NewList(p, CreateAltRow, UpdateAltRow)
+    p.list.scroll:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -50)
+    p.list.scroll:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -26, 0)
+
+    function p:Refresh()
+        local db, now = ns.db, ns.now()
+        local s = ns.Planner.GetSettings(db)
+        self.low:SetChecked(s.includeLowLevel)
+        local data = {}
+        for _, e in ipairs(ns.Planner.SortedChars(db)) do
+            local ok, reason = ns.Planner.Eligibility(e.char, s)
+            data[#data + 1] = {
+                key = e.key, char = e.char, ok = ok, reason = reason,
+                remaining = (ns.Planner.Remaining(db, now, e.key)),
+            }
+        end
+        self.list:SetData(data)
+    end
+    return p
+end
+
+---------------------------------------------------------------------------
+-- Options tab
+---------------------------------------------------------------------------
+local NUMERIC_OPTIONS = {
+    { "minutesPerQuest", "Minutes per quest" },
+    { "minutesPerZoneTravel", "Minutes of travel per zone" },
+    { "minutesPerLogin", "Minutes per alt login" },
+    { "dailyBudgetMinutes", "Daily budget in minutes (0 = unlimited)" },
+    { "urgentHours", "Urgent if expiring within (hours)" },
+}
+local CHECK_OPTIONS = {
+    { "excludePvP", "Exclude PvP quests" },
+    { "excludePetBattle", "Exclude pet battle quests" },
+    { "excludeProfession", "Exclude profession quests" },
+    { "excludeElite", "Exclude elite / world boss quests" },
+    { "excludeDungeon", "Exclude dungeon / raid quests" },
+    { "includeSpecialAssignments", "Include Special Assignments (weekly cache, even without gold)" },
+}
+
+local function BuildOptionsPanel(parent)
+    local p = CreateFrame("Frame", nil, parent)
+    local edits, checks = {}, {}
+    local y = -2
+
+    -- gold heading + thin separator; content starts 20px below
+    local function heading(text)
+        local fs = p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        fs:SetPoint("TOPLEFT", p, "TOPLEFT", 4, y)
+        fs:SetJustifyH("LEFT")
+        SetColor(fs, COLOR_GOLD)
+        fs:SetText(text)
+        local line = p:CreateTexture(nil, "ARTWORK")
+        line:SetColorTexture(1, 0.82, 0, 0.35)
+        line:SetHeight(1)
+        line:SetPoint("TOPLEFT", p, "TOPLEFT", 0, y - 16)
+        line:SetPoint("TOPRIGHT", p, "TOPRIGHT", -26, y - 16)
+        y = y - 20
+    end
+
+    local function commit(edit, key)
+        local v = tonumber(edit:GetText())
+        if v and v >= 0 then
+            if ns.db.settings[key] ~= v then
+                ns.db.settings[key] = v
+                ns:Fire("DATA_UPDATED")
+            end
+        else
+            edit:SetText(tostring(ns.db.settings[key] or ""))
+        end
+    end
+
+    -- one numeric setting: edit box + label, then move down a row
+    local function numberRow(key, label)
+        local eb = skin("edit", CreateFrame("EditBox", nil, p, "InputBoxTemplate"))
+        eb:SetSize(70, 20)
+        eb:SetAutoFocus(false)
+        eb:SetPoint("TOPLEFT", p, "TOPLEFT", 12, y)
+        eb:SetScript("OnEnterPressed", function(self) commit(self, key); self:ClearFocus() end)
+        eb:SetScript("OnEditFocusLost", function(self) commit(self, key) end)
+        eb:SetScript("OnEscapePressed", function(self)
+            self:SetText(tostring(ns.db.settings[key] or ""))
+            self:ClearFocus()
+        end)
+        local fs = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        fs:SetPoint("LEFT", eb, "RIGHT", 10, 0)
+        fs:SetText(label)
+        edits[key] = eb
+        y = y - 26
+    end
+
+    heading("Time estimates")
+    for _, opt in ipairs(NUMERIC_OPTIONS) do numberRow(opt[1], opt[2]) end
+
+    y = y - 6
+    heading("Quest filters")
+    -- the minimum-gold threshold decides which quests count: a filter
+    numberRow("minGold", "Minimum gold per quest (g)")
+    for _, opt in ipairs(CHECK_OPTIONS) do
+        local key, label = opt[1], opt[2]
+        local cb = skin("check", CreateFrame("CheckButton", nil, p, "UICheckButtonTemplate"))
+        cb:SetSize(24, 24)
+        cb:SetPoint("TOPLEFT", p, "TOPLEFT", 6, y)
+        cb:SetScript("OnClick", function(self)
+            ns.db.settings[key] = self:GetChecked() and true or false
+            ns:Fire("DATA_UPDATED")
+        end)
+        local fs = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        fs:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+        fs:SetText(label)
+        checks[key] = cb
+        y = y - 24
+    end
+
+    y = y - 6
+    heading("Measured times")
+    local mcb = skin("check", CreateFrame("CheckButton", nil, p, "UICheckButtonTemplate"))
+    mcb:SetSize(24, 24)
+    mcb:SetPoint("TOPLEFT", p, "TOPLEFT", 6, y)
+    mcb:SetScript("OnClick", function(self)
+        ns.db.settings.useMeasuredTimes = self:GetChecked() and true or false
+        ns:Fire("DATA_UPDATED")
+    end)
+    local mfs = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    mfs:SetPoint("LEFT", mcb, "RIGHT", 4, 0)
+    mfs:SetText("Use measured quest times")
+    local hint = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    hint:SetPoint("TOPLEFT", p, "TOPLEFT", 34, y - 24)
+    hint:SetTextColor(COLOR_GREY[1], COLOR_GREY[2], COLOR_GREY[3])
+    hint:SetText("Times each world quest per alt; falls back to Minutes per quest until data exists.")
+    local rbtn = skin("button", CreateFrame("Button", nil, p, "UIPanelButtonTemplate"))
+    rbtn:SetSize(160, 22)
+    rbtn:SetPoint("TOPLEFT", p, "TOPLEFT", 12, y - 42)
+    rbtn:SetText("Reset measured times")
+    rbtn:SetScript("OnClick", function() StaticPopup_Show("GOLDWQPLANNER_RESET_TIMES") end)
+
+    function p:Refresh()
+        local s = ns.Planner.GetSettings(ns.db)
+        mcb:SetChecked(s.useMeasuredTimes ~= false)
+        for key, eb in pairs(edits) do
+            if not eb:HasFocus() then eb:SetText(tostring(s[key])) end
+        end
+        for key, cb in pairs(checks) do cb:SetChecked(s[key]) end
+    end
+    return p
+end
+
+---------------------------------------------------------------------------
+-- Main frame
+---------------------------------------------------------------------------
+local function SelectTab(i)
+    currentTab = i
+    ns.db.ui.tab = i
+    for idx, panel in ipairs(panels) do
+        if idx == i then panel:Show() else panel:Hide() end
+        if tabButtons[idx] then
+            if idx == i then tabButtons[idx]:LockHighlight() else tabButtons[idx]:UnlockHighlight() end
+            if tabButtons[idx].underline then tabButtons[idx].underline:SetShown(idx == i) end
+        end
+    end
+    UI.Refresh()
+end
+
+local function SavePosition()
+    local point, _, relPoint, x, y = frame:GetPoint(1)
+    local u = ns.db.ui
+    u.point, u.relPoint, u.x, u.y = point, relPoint, x, y
+end
+
+local FRAME_NAME = "GoldWQPlannerFrame"
+local ICON_LOCKED = "Interface\\Buttons\\LockButton-Locked-Up"
+local ICON_UNLOCKED = "Interface\\Buttons\\LockButton-Unlocked-Up"
+
+-- Locked: Esc / other panels don't close it (not in UISpecialFrames), it
+-- can't be dragged, and it reopens after /reload or login if it was open.
+local function ApplyLock()
+    local locked = ns.db and ns.db.ui and ns.db.ui.locked
+    for i = #UISpecialFrames, 1, -1 do
+        if UISpecialFrames[i] == FRAME_NAME then table.remove(UISpecialFrames, i) end
+    end
+    if not locked then tinsert(UISpecialFrames, FRAME_NAME) end
+    if frame and frame.lockButton then
+        frame.lockButton:SetNormalTexture(locked and ICON_LOCKED or ICON_UNLOCKED)
+    end
+end
+
+local function CreateMainFrame()
+    if frame then return frame end
+    frame = CreateFrame("Frame", FRAME_NAME, UIParent, "BasicFrameTemplateWithInset")
+    frame:SetSize(FRAME_W, FRAME_H)
+    frame:SetToplevel(true)
+    frame:SetClampedToScreen(true)
+    frame:SetMovable(true)
+    frame:EnableMouse(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", function(self)
+        if not ns.db.ui.locked then self:StartMoving() end
+    end)
+    frame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        SavePosition()
+    end)
+
+    local u = ns.db.ui
+    if u.point then
+        frame:SetPoint(u.point, UIParent, u.relPoint or u.point, u.x or 0, u.y or 0)
+    else
+        frame:SetPoint("CENTER")
+    end
+
+    if frame.SetTitle then
+        frame:SetTitle("Gold WQ Planner")
+    elseif frame.TitleText then
+        frame.TitleText:SetText("Gold WQ Planner")
+    end
+    skin("frame", frame)
+    -- opaque backing so the game world / nameplates don't show through
+    frame.solidBg = frame:CreateTexture(nil, "BACKGROUND", nil, 7)
+    -- start below the title bar so the template's title art stays visible
+    frame.solidBg:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -24)
+    frame.solidBg:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -4, 4)
+    frame.solidBg:SetColorTexture(0.06, 0.06, 0.08, 0.96)
+    if frame.CloseButton then skin("close", frame.CloseButton) end
+
+    frame:SetScript("OnShow", function() UI.Refresh() end)
+
+    -- lock toggle (top right, under the title bar)
+    local lock = CreateFrame("Button", nil, frame)
+    lock:SetSize(24, 24)
+    lock:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -14, -29)
+    lock:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+    lock:SetScript("OnClick", function()
+        ns.db.ui.locked = not ns.db.ui.locked or nil
+        ApplyLock()
+        ns.print(ns.db.ui.locked and "Window locked: stays open and in place, reopens after /reload."
+            or "Window unlocked.")
+    end)
+    lock:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine(ns.db.ui.locked and "Locked" or "Unlocked")
+        GameTooltip:AddLine("Locked: Esc doesn't close the window, it can't be dragged, and it reopens after /reload or login.",
+            1, 1, 1, true)
+        GameTooltip:AddLine("Click to toggle.", 0.7, 0.7, 0.7)
+        GameTooltip:Show()
+    end)
+    lock:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    frame.lockButton = lock
+
+    -- scan button
+    local scan = skin("button", CreateFrame("Button", nil, frame, "UIPanelButtonTemplate"))
+    scan:SetSize(90, 22)
+    scan:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -42, -30)
+    scan:SetText("Scan now")
+    scan:SetScript("OnClick", function(self)
+        if ns.Scanner then ns.Scanner.Scan("manual", true) end
+        -- brief cooldown so repeated clicks don't stack scans
+        self:Disable()
+        C_Timer.After(3, function() self:Enable() end)
+    end)
+    scan:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine("Scan now")
+        GameTooltip:AddLine("Rescans the world quests and this character's completions (same as /gwq scan).",
+            1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    scan:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    ApplyLock()
+
+    -- tabs
+    for i, name in ipairs(TAB_NAMES) do
+        local b = skin("tab", CreateFrame("Button", nil, frame, "UIPanelButtonTemplate"))
+        b:SetSize(90, 22)
+        b:SetPoint("TOPLEFT", frame, "TOPLEFT", 14 + (i - 1) * 94, -30)
+        b:SetText(name)
+        b:SetScript("OnClick", function() SelectTab(i) end)
+        b.underline = b:CreateTexture(nil, "OVERLAY")
+        b.underline:SetColorTexture(1, 0.82, 0, 1)
+        b.underline:SetHeight(2)
+        b.underline:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 4, 2)
+        b.underline:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -4, 2)
+        b.underline:Hide()
+        tabButtons[i] = b
+    end
+
+    -- panels
+    local builders = { BuildPlanPanel, BuildQuestsPanel, BuildAltsPanel, BuildOptionsPanel }
+    for i, build in ipairs(builders) do
+        local p = build(frame)
+        p:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -60)
+        p:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -16, 14)
+        p:Hide()
+        panels[i] = p
+    end
+
+    frame:Hide()
+    SelectTab(ns.db.ui.tab or 1)
+    return frame
+end
+
+function UI.Refresh()
+    if not (frame and frame:IsShown()) then return end
+    if InCombatLockdown() then
+        dirty = true
+        return
+    end
+    dirty = false
+    local p = panels[currentTab]
+    if p and p.Refresh then p:Refresh() end
+end
+
+function UI.Toggle()
+    if InCombatLockdown() then
+        ns.print("The window is unavailable during combat.")
+        return
+    end
+    if not ns.db then return end
+    CreateMainFrame()
+    if frame:IsShown() then frame:Hide() else frame:Show() end
+end
+
+ns:RegisterCallback("DATA_UPDATED", UI.Refresh)
+
+local regen = CreateFrame("Frame")
+regen:RegisterEvent("PLAYER_REGEN_ENABLED")
+regen:SetScript("OnEvent", function()
+    if dirty then UI.Refresh() end
+end)
+
+---------------------------------------------------------------------------
+-- Blizzard settings entry + LibDataBroker launcher
+---------------------------------------------------------------------------
+local function SetupSettingsPanel()
+    if not (Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory) then return end
+    local panel = CreateFrame("Frame")
+    panel.name = "Gold WQ Planner"
+    local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -16)
+    title:SetText("Gold WQ Planner")
+    local btn = skin("button", CreateFrame("Button", nil, panel, "UIPanelButtonTemplate"))
+    btn:SetSize(200, 26)
+    btn:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -16)
+    btn:SetText("Open Gold WQ Planner")
+    btn:SetScript("OnClick", function()
+        if InCombatLockdown() then return end
+        pcall(function() if SettingsPanel then HideUIPanel(SettingsPanel) end end)
+        UI.Toggle()
+    end)
+    local category = Settings.RegisterCanvasLayoutCategory(panel, "Gold WQ Planner")
+    Settings.RegisterAddOnCategory(category)
+end
+
+local function SetupLDB()
+    local LS = _G.LibStub
+    if not LS then return end
+    local ldb = LS("LibDataBroker-1.1", true)
+    if not ldb then return end
+    ldb:NewDataObject("GoldWQPlanner", {
+        type = "launcher",
+        text = "Gold WQ",
+        icon = "Interface\\Icons\\INV_Misc_Coin_02",
+        OnClick = function() UI.Toggle() end,
+        OnTooltipShow = function(tt)
+            tt:AddLine("Gold WQ Planner")
+            local plan = ns.GetPlan()
+            local u = plan.urgent
+            if u and #u.steps > 0 then
+                tt:AddDoubleLine("Step 0 - Urgent", ns.Planner.GoldText(u.gold or 0) .. "  " ..
+                    MinText(u.minutes), 1, 0.31, 0.31, 1, 0.31, 0.31)
+            end
+            for i = 1, math.min(5, #plan.steps) do
+                local s = plan.steps[i]
+                tt:AddDoubleLine(s.charName, ns.Planner.GoldText(s.gold) .. "  " ..
+                    MinText(s.minutes))
+            end
+            tt:AddLine("Click to open.", 0.7, 0.7, 0.7)
+        end,
+    })
+end
+
+ns:RegisterCallback("LOGIN", function()
+    pcall(SetupSettingsPanel)
+    pcall(SetupLDB)
+    -- a locked window that was open at logout / reload opens again
+    local u = ns.db and ns.db.ui
+    if u and u.locked and u.open and not InCombatLockdown() then
+        CreateMainFrame()
+        frame:Show()
+    end
+end)
+
+-- remember whether the window was open (checked at logout, not on hide:
+-- logging out hides everything)
+local logout = CreateFrame("Frame")
+logout:RegisterEvent("PLAYER_LOGOUT")
+logout:SetScript("OnEvent", function()
+    if ns.db and ns.db.ui then
+        ns.db.ui.open = (frame and frame:IsShown()) and true or nil
+    end
+end)

@@ -1,0 +1,119 @@
+-- Plain Lua tests for Timing.lua with the WoW API stubbed out.
+-- Run from the addon folder:  lua tests/timing_spec.lua
+local base = (arg and arg[0] or ""):match("^(.*)[/\\]") or "."
+
+local passed, failed = 0, 0
+local function check(cond, msg)
+    if cond then passed = passed + 1 else failed = failed + 1; print("FAIL: " .. msg) end
+end
+
+local clock = 1000
+local active = {}   -- [questID] = true while the player is in the quest area
+local handler       -- the event frame's OnEvent
+
+function GetTime() return clock end
+function CreateFrame()
+    return {
+        RegisterEvent = function() end,
+        SetScript = function(_, _, fn) handler = fn end,
+    }
+end
+
+local ns = {
+    db = { quests = { [1] = {}, [2] = {}, [3] = {}, [4] = {}, [5] = {} },
+           chars = { ["A-R"] = { completed = {} } } },
+    charKey = "A-R",
+    Fire = function() end,
+    api = { IsTaskActive = function(id) return active[id] == true end },
+}
+assert(loadfile(base .. "/../Planner.lua"))("GoldWQPlanner", ns)
+assert(loadfile(base .. "/../Timing.lua"))("GoldWQPlanner", ns)
+local function fire(event, arg1) handler(nil, event, arg1) end
+local function enter(id) active[id] = true; fire("QUEST_ACCEPTED", id) end
+local function leave(id) active[id] = nil; fire("QUEST_LOG_UPDATE") end
+local function turnIn(id) fire("QUEST_TURNED_IN", id); active[id] = nil; fire("QUEST_REMOVED", id) end
+local function T() return ns.db.timing end
+local function avg(id) return T() and T().quests[id] and T().quests[id].avg end
+local function near(a, b) return a and math.abs(a - b) < 1e-6 end
+
+fire("PLAYER_ENTERING_WORLD")
+
+-- 1. enter quest 1 at t=1000, finish at t=1150 -> 150s sample
+enter(1)
+clock = 1150; turnIn(1)
+check(near(avg(1), 150), "150s sample recorded")
+
+-- 2. log update between turn-in and removal must not re-track the quest
+--    (and must not eat the gap for the next quest)
+active[1] = true; fire("QUEST_LOG_UPDATE"); active[1] = nil; fire("QUEST_LOG_UPDATE")
+
+-- 3. fly through quest 5's area (never completed), then quest 2: gap is
+--    measured from the last turn-in to quest 2's start and recorded when
+--    quest 2 is completed. Leaving for 300s pauses quest 2.
+clock = 1170; enter(5)
+clock = 1180; leave(5)
+clock = 1190; enter(2)
+clock = 1250; leave(2)                 -- 60s in area
+clock = 1550; enter(2)                 -- back 300s later
+clock = 1640; turnIn(2)                -- +90s
+check(near(avg(2), 150), "paused time excluded (150s)")
+check(T().gap.n == 1 and near(T().gap.avg, 40), "gap 40s recorded on completion, fly-through ignored")
+
+-- 4. two overlapping quests: time is split while both are active
+clock = 2000; enter(3)
+clock = 2060; enter(4)                 -- 3 alone for 60s
+clock = 2120; turnIn(3)                -- both for 60s -> 30s each -> 3 = 90s
+clock = 2180; turnIn(4)                -- 4: 30 + 60 = 90s
+check(near(avg(3), 90), "overlap split: quest 3 = 90s (" .. tostring(avg(3)) .. ")")
+check(near(avg(4), 90), "overlap split: quest 4 = 90s (" .. tostring(avg(4)) .. ")")
+
+-- 5. quest active at a loading screen / reload (no QUEST_ACCEPTED) -> no sample
+local n1 = T().quests[1].n
+clock = 3000; active[1] = true
+fire("PLAYER_ENTERING_WORLD")
+clock = 3100; turnIn(1)
+check(T().quests[1].n == n1, "quest 1 already finished this session is not re-timed")
+active[3] = true; fire("PLAYER_ENTERING_WORLD") -- 3 finished too; use a fresh id
+ns.db.quests[6] = {}
+active[6] = true; fire("QUEST_LOG_UPDATE")      -- active without an accept event
+clock = 3200; turnIn(6); active[3] = nil
+check(T().quests[6] == nil, "quest active without QUEST_ACCEPTED is not timed")
+
+-- 6. log update seeing the quest a moment before QUEST_ACCEPTED: still timed
+ns.db.quests[7] = {}
+clock = 4000; active[7] = true; fire("QUEST_LOG_UPDATE"); fire("QUEST_ACCEPTED", 7)
+clock = 4100; turnIn(7)
+check(near(avg(7), 100), "accept event right after log update still timed")
+
+-- 7. paused quest survives a loading screen; running one is tainted
+ns.db.quests[8], ns.db.quests[9] = {}, {}
+clock = 5000; enter(8)
+clock = 5100; leave(8)                 -- 8 paused with 100s
+enter(9)                               -- 9 running
+fire("PLAYER_ENTERING_WORLD")
+clock = 5150; enter(8); leave(9)
+clock = 5200; turnIn(8)                -- 100 + 50 = 150s
+check(near(avg(8), 150), "paused quest keeps its time across a loading screen")
+clock = 5300; turnIn(9)
+check(T().quests[9] == nil, "quest running during a loading screen not timed")
+
+-- 8. quest pruned from the DB while active still pauses (doesn't block gaps)
+ns.db.quests[10] = {}
+clock = 6000; enter(10)
+ns.db.quests[10] = nil
+leave(10)
+-- nothing should be considered running now: next quest gets a gap
+ns.db.quests[11] = {}
+local gapN = T().gap.n
+fire("QUEST_TURNED_IN", 999)           -- some other turn-in sets lastTurnIn
+clock = 6030; enter(11)
+clock = 6130; turnIn(11)
+check(T().gap.n == gapN + 1, "pruned quest paused; gap still recorded")
+
+-- 9. Reset wipes everything
+ns.db.chars["A-R"].timing = { n = 3, ratio = 1 }
+ns.Timing.Reset()
+check(ns.db.timing == nil and ns.db.chars["A-R"].timing == nil, "Reset clears timing")
+
+print(string.format("%d passed, %d failed", passed, failed))
+os.exit(failed == 0 and 0 or 1)

@@ -1,0 +1,19 @@
+## Interface: 120107, 120105
+## Title: Gold WQ Planner
+## Notes: Scans gold world quests on every alt, stores them account-wide, and plans which alts should do which quests.
+## Author: you
+## Version: 0.1.0
+## SavedVariables: GoldWQPlannerDB
+## OptionalDeps: ElvUI
+## IconTexture: Interface\Icons\INV_Misc_Coin_02
+## AddonCompartmentFunc: GoldWQPlanner_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: GoldWQPlanner_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: GoldWQPlanner_OnAddonCompartmentLeave
+
+Core.lua
+DebugLog.lua
+Scanner.lua
+Planner.lua
+Timing.lua
+UI.lua
+ElvUI.lua

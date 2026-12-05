@@ -1,0 +1,417 @@
+-- Core.lua
+-- Namespace, DB init/defaults, API wrappers, helpers, event frame, slash commands.
+local ADDON, ns = ...
+ns.ADDON = ADDON
+ns.callbacks = {}
+ns.planDirty = true
+
+local floor, max = math.floor, math.max
+
+---------------------------------------------------------------------------
+-- Tiny callback system
+---------------------------------------------------------------------------
+function ns:RegisterCallback(event, fn)
+    local t = ns.callbacks[event]
+    if not t then
+        t = {}
+        ns.callbacks[event] = t
+    end
+    t[#t + 1] = fn
+end
+
+function ns:Fire(event, ...)
+    if event == "DATA_UPDATED" then ns.planDirty = true end
+    local t = ns.callbacks[event]
+    if not t then return end
+    for i = 1, #t do
+        local ok, err = pcall(t[i], ...)
+        if not ok then
+            if ns.Log then ns.Log("ERROR in %s handler: %s", tostring(event), tostring(err)) end
+            if geterrorhandler then geterrorhandler()(err) end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Helpers
+---------------------------------------------------------------------------
+function ns.now()
+    if GetServerTime then return GetServerTime() end
+    return time()
+end
+
+function ns.print(msg)
+    print("|cffffd100GoldWQ:|r " .. tostring(msg))
+end
+
+-- Coin-texture string (for tooltips).
+function ns.FormatMoney(copper)
+    copper = copper or 0
+    if C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString then
+        return C_CurrencyInfo.GetCoinTextureString(copper)
+    end
+    if GetMoneyString then return GetMoneyString(copper) end
+    return ns.Planner.GoldText(copper)
+end
+
+function ns.FormatTimeLeft(sec)
+    if not sec or sec <= 0 then return "expired" end
+    local d = floor(sec / 86400)
+    local h = floor((sec % 86400) / 3600)
+    local m = floor((sec % 3600) / 60)
+    if d > 0 then return d .. "d " .. h .. "h" end
+    if h > 0 then return h .. "h " .. m .. "m" end
+    return max(m, 1) .. "m"
+end
+
+function ns.FormatAge(ts)
+    if not ts then return "never" end
+    local d = ns.now() - ts
+    if d < 60 then return "just now" end
+    if d < 3600 then return floor(d / 60) .. "m ago" end
+    if d < 86400 then return floor(d / 3600) .. "h ago" end
+    return floor(d / 86400) .. "d ago"
+end
+
+local planCache, planAt = nil, 0
+function ns.GetPlan()
+    local now = ns.now()
+    if ns.planDirty or not planCache or (now - planAt) > 30 then
+        planCache = ns.Planner.Build(ns.db, now)
+        planAt = now
+        ns.planDirty = false
+    end
+    return planCache
+end
+
+---------------------------------------------------------------------------
+-- API wrappers (current name first, then legacy; always nil-safe)
+---------------------------------------------------------------------------
+local api = {}
+ns.api = api
+
+function api.GetQuestsOnMap(mapID)
+    if not C_TaskQuest then return nil end
+    local fn = C_TaskQuest.GetQuestsOnMap or C_TaskQuest.GetQuestsForPlayerByMapID
+    if not fn then return nil end
+    local ok, res = pcall(fn, mapID)
+    if ok then return res end
+end
+
+function api.IsWorldQuest(questID)
+    if C_QuestLog and C_QuestLog.IsWorldQuest then
+        local ok, res = pcall(C_QuestLog.IsWorldQuest, questID)
+        return ok and res and true or false
+    end
+    return false
+end
+
+function api.GetTimeLeftSeconds(questID)
+    if not C_TaskQuest then return nil end
+    if C_TaskQuest.GetQuestTimeLeftSeconds then
+        local ok, s = pcall(C_TaskQuest.GetQuestTimeLeftSeconds, questID)
+        if ok and s then return s end
+    end
+    if C_TaskQuest.GetQuestTimeLeftMinutes then
+        local ok, m = pcall(C_TaskQuest.GetQuestTimeLeftMinutes, questID)
+        if ok and m then return m * 60 end
+    end
+    return nil
+end
+
+-- Area POIs (map banners/icons). Locked Special Assignments are shown this
+-- way instead of as task quests.
+function api.GetAreaPOIsForMap(mapID)
+    if C_AreaPoiInfo and C_AreaPoiInfo.GetAreaPOIForMap then
+        local ok, res = pcall(C_AreaPoiInfo.GetAreaPOIForMap, mapID)
+        if ok and type(res) == "table" then return res end
+    end
+    return {}
+end
+
+function api.GetAreaPOIInfo(mapID, poiID)
+    if C_AreaPoiInfo and C_AreaPoiInfo.GetAreaPOIInfo then
+        local ok, res = pcall(C_AreaPoiInfo.GetAreaPOIInfo, mapID, poiID)
+        if ok then return res end
+    end
+    return nil
+end
+
+function api.GetAreaPOISecondsLeft(poiID)
+    if C_AreaPoiInfo and C_AreaPoiInfo.GetAreaPOISecondsLeft then
+        local ok, s = pcall(C_AreaPoiInfo.GetAreaPOISecondsLeft, poiID)
+        if ok and type(s) == "number" and s > 0 then return s end
+    end
+    return nil
+end
+
+-- Seconds until the weekly reset (fallback: 3 days).
+function api.GetSecondsUntilWeeklyReset()
+    if C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset then
+        local ok, s = pcall(C_DateAndTime.GetSecondsUntilWeeklyReset)
+        if ok and type(s) == "number" and s > 0 then return s end
+    end
+    return 3 * 86400
+end
+
+-- True while the player is inside a world quest's area (quest is active).
+function api.IsTaskActive(questID)
+    if C_TaskQuest and C_TaskQuest.IsActive then
+        local ok, res = pcall(C_TaskQuest.IsActive, questID)
+        if ok then return res and true or false end
+    end
+    if C_QuestLog and C_QuestLog.IsOnQuest then
+        local ok, res = pcall(C_QuestLog.IsOnQuest, questID)
+        if ok then return res and true or false end
+    end
+    return false
+end
+
+function api.HaveRewardData(questID)
+    if HaveQuestRewardData then
+        local ok, res = pcall(HaveQuestRewardData, questID)
+        return ok and res and true or false
+    end
+    return true
+end
+
+function api.RequestRewardData(questID)
+    if C_TaskQuest and C_TaskQuest.RequestPreloadRewardData then
+        pcall(C_TaskQuest.RequestPreloadRewardData, questID)
+    end
+end
+
+function api.GetRewardMoney(questID)
+    if GetQuestLogRewardMoney then
+        local ok, res = pcall(GetQuestLogRewardMoney, questID)
+        if ok then return res or 0 end
+    end
+    return 0
+end
+
+function api.GetQuestTitle(questID)
+    if C_TaskQuest and C_TaskQuest.GetQuestInfoByQuestID then
+        local ok, title = pcall(C_TaskQuest.GetQuestInfoByQuestID, questID)
+        if ok and title and title ~= "" then return title end
+    end
+    if C_QuestLog and C_QuestLog.GetTitleForQuestID then
+        local ok, title = pcall(C_QuestLog.GetTitleForQuestID, questID)
+        if ok and title and title ~= "" then return title end
+    end
+    return nil
+end
+
+function api.GetQuestZoneID(questID)
+    if C_TaskQuest and C_TaskQuest.GetQuestZoneID then
+        local ok, id = pcall(C_TaskQuest.GetQuestZoneID, questID)
+        if ok and id and id ~= 0 then return id end
+    end
+    return nil
+end
+
+function api.GetMapName(mapID)
+    if mapID and C_Map and C_Map.GetMapInfo then
+        local ok, info = pcall(C_Map.GetMapInfo, mapID)
+        if ok and info then return info.name end
+    end
+    return nil
+end
+
+function api.GetMapChildren(mapID)
+    if C_Map and C_Map.GetMapChildrenInfo then
+        local ok, res = pcall(C_Map.GetMapChildrenInfo, mapID, nil, true)
+        if ok then return res end
+    end
+    return nil
+end
+
+function api.IsCompleted(questID)
+    if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+        local ok, res = pcall(C_QuestLog.IsQuestFlaggedCompleted, questID)
+        return ok and res and true or false
+    end
+    return false
+end
+
+function api.GetTagInfo(questID)
+    if C_QuestLog and C_QuestLog.GetQuestTagInfo then
+        local ok, res = pcall(C_QuestLog.GetQuestTagInfo, questID)
+        if ok then return res end
+    end
+    return nil
+end
+
+function api.GetMaxLevel()
+    if GetMaxLevelForPlayerExpansion then
+        local ok, res = pcall(GetMaxLevelForPlayerExpansion)
+        if ok and res then return res end
+    end
+    return 90
+end
+
+---------------------------------------------------------------------------
+-- SavedVariables
+---------------------------------------------------------------------------
+function ns.Prune(now)
+    local db = ns.db
+    if not db then return end
+    for id, q in pairs(db.quests) do
+        if type(q) ~= "table" or type(q.expiresAt) ~= "number" or q.expiresAt < now then
+            db.quests[id] = nil
+        end
+    end
+    -- grace period: re-scans can shift a quest's expiry by about a minute
+    for _, c in pairs(db.chars) do
+        if type(c) == "table" then
+            for _, field in ipairs({ "completed", "locked" }) do
+                local t = c[field]
+                if type(t) == "table" then
+                    for id, exp in pairs(t) do
+                        if type(exp) ~= "number" or exp < now - 600 then
+                            t[id] = nil
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+function ns.InitDB()
+    GoldWQPlannerDB = GoldWQPlannerDB or {}
+    local db = GoldWQPlannerDB
+    db.version = db.version or 1
+    db.settings = db.settings or {}
+    for k, v in pairs(ns.Planner.DEFAULT_SETTINGS) do
+        if db.settings[k] == nil then db.settings[k] = v end
+    end
+    db.chars = db.chars or {}
+    db.quests = db.quests or {}
+    db.ui = db.ui or {}
+    ns.db = db
+    ns.Prune(ns.now())
+end
+
+local function CharKey()
+    local name = UnitName("player")
+    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+    if not realm or realm == "" then
+        realm = (GetRealmName() or ""):gsub("%s", "")
+    end
+    return name .. "-" .. realm, name, realm
+end
+
+-- Creates/updates the record for the logged-in character and returns it.
+function ns.RegisterCurrentChar()
+    local key, name, realm = CharKey()
+    ns.charKey = key
+    local c = ns.db.chars[key]
+    if not c then
+        c = { completed = {} }
+        ns.db.chars[key] = c
+    end
+    c.completed = c.completed or {}
+    c.name, c.realm = name, realm
+    c.class = select(2, UnitClass("player"))
+    c.level = UnitLevel("player")
+    c.maxLevel = api.GetMaxLevel()
+    c.gold = GetMoney()
+    return c
+end
+
+---------------------------------------------------------------------------
+-- Events
+---------------------------------------------------------------------------
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("ADDON_LOADED")
+frame:RegisterEvent("PLAYER_LOGIN")
+frame:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" then
+        if arg1 == ADDON then
+            ns.InitDB()
+            ns:Fire("DB_READY")
+        end
+    elseif event == "PLAYER_LOGIN" then
+        if not ns.db then ns.InitDB() end
+        ns.RegisterCurrentChar()
+        ns:Fire("LOGIN")
+        ns:Fire("DATA_UPDATED")
+    end
+end)
+
+---------------------------------------------------------------------------
+-- Slash commands
+---------------------------------------------------------------------------
+StaticPopupDialogs["GOLDWQPLANNER_RESET"] = {
+    text = "Gold WQ Planner: delete ALL stored quests, characters and settings?",
+    button1 = YES,
+    button2 = NO,
+    OnAccept = function()
+        if not ns.db then return end
+        wipe(ns.db)
+        ns.InitDB()
+        ns.RegisterCurrentChar()
+        ns:Fire("DATA_UPDATED")
+        if ns.Scanner then ns.Scanner.Scan("reset", true) end
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+---------------------------------------------------------------------------
+-- Addon compartment (the addon button by the minimap). The .toc names these
+-- globals via AddonCompartmentFunc / FuncOnEnter / FuncOnLeave.
+---------------------------------------------------------------------------
+function GoldWQPlanner_OnAddonCompartmentClick()
+    if ns.UI then ns.UI.Toggle() end
+end
+
+function GoldWQPlanner_OnAddonCompartmentEnter(_, button)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(button or UIParent, "ANCHOR_LEFT")
+    GameTooltip:AddLine("Gold WQ Planner")
+    if ns.db and ns.charKey and ns.Planner then
+        local ok, gold, n = pcall(ns.Planner.Remaining, ns.db, ns.now(), ns.charKey)
+        if ok and n and n > 0 then
+            GameTooltip:AddLine(string.format("%d gold quests left on this character: %s",
+                n, ns.Planner.GoldText(gold)), 1, 1, 1)
+        end
+    end
+    GameTooltip:AddLine("Click to open or close.", 0.7, 0.7, 0.7)
+    GameTooltip:Show()
+end
+
+function GoldWQPlanner_OnAddonCompartmentLeave()
+    if GameTooltip then GameTooltip:Hide() end
+end
+
+SLASH_GOLDWQPLANNER1 = "/gwq"
+SLASH_GOLDWQPLANNER2 = "/goldwq"
+SlashCmdList["GOLDWQPLANNER"] = function(msg)
+    local cmd = strlower(strtrim(msg or ""))
+    if cmd == "" or cmd == "toggle" or cmd == "show" then
+        if ns.UI then ns.UI.Toggle() end
+    elseif cmd == "scan" then
+        if ns.Scanner then ns.Scanner.Scan("manual", true) end
+    elseif cmd == "reset" then
+        StaticPopup_Show("GOLDWQPLANNER_RESET")
+    elseif cmd == "debug" then
+        if ns.Scanner then ns.Scanner.Debug() end
+        if ns.ShowLog then ns.ShowLog() end
+    elseif cmd == "log" then
+        if ns.ShowLog then ns.ShowLog() end
+    elseif cmd == "log clear" then
+        if ns.db then ns.db.debugLog = {} end
+        ns.print("Debug log cleared.")
+    else
+        ns.print("commands:")
+        print("  /gwq - toggle the window")
+        print("  /gwq scan - scan world quests on this character now")
+        print("  /gwq reset - delete all stored data (asks first)")
+        print("  /gwq debug - log every quest on the Midnight maps and why it's kept or skipped, then show the log")
+        print("  /gwq log - show the debug log to copy (/gwq log clear empties it)")
+        print("  /gwq help - this list")
+    end
+end

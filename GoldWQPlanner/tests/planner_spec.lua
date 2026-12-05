@@ -1,0 +1,585 @@
+-- Plain Lua 5.1 tests for Planner.lua.  Run from the addon folder:
+--   lua tests/planner_spec.lua
+local base = (arg and arg[0] or ""):match("^(.*)[/\\]") or "."
+local ns = {}
+local chunk = assert(loadfile(base .. "/../Planner.lua"))
+chunk("GoldWQPlanner", ns)
+local P = ns.Planner
+
+local NOW = 1000000
+local H = 3600
+local G = 10000 -- copper per gold
+
+local passed, failed = 0, 0
+local function check(cond, msg)
+    if cond then
+        passed = passed + 1
+    else
+        failed = failed + 1
+        print("FAIL: " .. msg)
+    end
+end
+local function eq(a, b, msg)
+    check(a == b, msg .. " (expected " .. tostring(b) .. ", got " .. tostring(a) .. ")")
+end
+
+local function newDB(settings)
+    return { settings = settings or {}, chars = {}, quests = {} }
+end
+local function addChar(db, key, o)
+    o = o or {}
+    local c = {
+        name = o.name or key, class = o.class or "WARRIOR",
+        level = o.level or 90, maxLevel = o.maxLevel or 90,
+        include = o.include, wqUnlocked = o.wqUnlocked ~= false,
+        lastScan = o.lastScan or NOW, completed = o.completed or {},
+    }
+    db.chars[key] = c
+    return c
+end
+local function addQuest(db, id, o)
+    local q = {
+        title = o.title or ("Q" .. id), mapID = o.mapID or 1, zone = o.zone or "Zone1",
+        gold = (o.gold or 100) * G, expiresAt = NOW + (o.hours or 48) * H,
+        elite = o.elite, pvp = o.pvp, petBattle = o.petBattle,
+        profession = o.profession, dungeon = o.dungeon, special = o.special,
+    }
+    db.quests[id] = q
+    return q
+end
+local function questIds(step)
+    local ids = {}
+    for _, b in ipairs(step.bundles) do
+        for _, q in ipairs(b.quests) do ids[q.questID] = true end
+    end
+    return ids
+end
+-- All steps in display order: Step 0 (urgent) first, then the regular steps.
+local function allSteps(plan)
+    local out = {}
+    for _, s in ipairs(plan.urgent.steps) do out[#out + 1] = s end
+    for _, s in ipairs(plan.steps) do out[#out + 1] = s end
+    return out
+end
+-- One alt's bundles across Step 0 and its regular step, in display order.
+local function stepFor(plan, key)
+    local merged
+    for _, s in ipairs(allSteps(plan)) do
+        if s.charKey == key then
+            merged = merged or { charKey = key, bundles = {} }
+            for _, b in ipairs(s.bundles) do merged.bundles[#merged.bundles + 1] = b end
+        end
+    end
+    return merged
+end
+local function adviceHas(plan, pattern)
+    for _, a in ipairs(plan.advice) do
+        if a:find(pattern) then return true end
+    end
+    return false
+end
+
+-- 1. urgent quests go to Step 0 (plan.urgent), not the alt's regular step,
+--    even when non-urgent pays more per minute
+do
+    local db = newDB()
+    addChar(db, "A-R")
+    addQuest(db, 1, { gold = 100, hours = 2, mapID = 1, zone = "Urgent" })
+    addQuest(db, 2, { gold = 5000, hours = 72, mapID = 2, zone = "Rich" })
+    local plan = P.Build(db, NOW)
+    eq(#plan.urgent.steps, 1, "one alt in Step 0")
+    local u = plan.urgent.steps[1]
+    check(u.urgent == true, "Step 0 step flagged urgent")
+    eq(u.bundles[1].zone, "Urgent", "urgent zone in Step 0")
+    check(u.bundles[1].urgent == true, "urgent bundle flagged")
+    eq(#plan.steps[1].bundles, 1, "regular step has only the non-urgent zone")
+    eq(plan.steps[1].bundles[1].zone, "Rich", "non-urgent zone in regular step")
+    eq(plan.urgent.gold, 100 * G, "Step 0 gold total")
+    eq(plan.urgent.quests, 1, "Step 0 quest count")
+    eq(plan.totals.urgentQuestCount, 1, "one urgent quest")
+end
+
+-- 1c. urgent and non-urgent quests in the same zone are split: the urgent
+--     one is done in Step 0, the rest later in that alt's regular run
+do
+    local db = newDB()
+    addChar(db, "A-R")
+    addChar(db, "B-R")
+    addQuest(db, 1, { gold = 100, hours = 2, mapID = 1, zone = "Z" })
+    addQuest(db, 2, { gold = 100, hours = 72, mapID = 1, zone = "Z" })
+    local plan = P.Build(db, NOW)
+    eq(#plan.urgent.steps, 2, "both alts in Step 0")
+    for _, s in ipairs(plan.urgent.steps) do
+        local ids = questIds(s)
+        check(ids[1] and not ids[2], "Step 0 holds only the urgent quest (" .. s.charKey .. ")")
+    end
+    for _, s in ipairs(plan.steps) do
+        local ids = questIds(s)
+        check(ids[2] and not ids[1], "regular step holds only the non-urgent quest (" .. s.charKey .. ")")
+    end
+end
+
+-- 1b. non-urgent bundles ordered by gold per minute
+do
+    local db = newDB()
+    addChar(db, "A-R")
+    addQuest(db, 1, { gold = 100, mapID = 1, zone = "Poor" })
+    addQuest(db, 2, { gold = 900, mapID = 2, zone = "Rich" })
+    local plan = P.Build(db, NOW)
+    eq(plan.steps[1].bundles[1].zone, "Rich", "higher gold/min first")
+end
+
+-- 2. completed quests excluded per alt
+do
+    local db = newDB()
+    addChar(db, "A-R", { completed = { [1] = NOW + 100 } })
+    addChar(db, "B-R", { level = 89, include = true, maxLevel = 90 })
+    addQuest(db, 1, {})
+    addQuest(db, 2, {})
+    local plan = P.Build(db, NOW)
+    local a, b = questIds(stepFor(plan, "A-R")), questIds(stepFor(plan, "B-R"))
+    check(not a[1] and a[2], "A skips completed quest 1, keeps 2")
+    check(b[1] and b[2], "B still has both")
+    eq(plan.totals.gold, 300 * G, "total gold = 1 + 2 quests")
+end
+
+-- 3. low-level alt rules
+do
+    local db = newDB()
+    addChar(db, "Max-R")
+    addChar(db, "Low-R", { level = 50 })
+    addChar(db, "LowIn-R", { level = 40, include = true })
+    addChar(db, "MaxOut-R", { include = false })
+    addQuest(db, 1, {})
+    local plan = P.Build(db, NOW)
+    check(stepFor(plan, "Max-R") ~= nil, "max alt in plan")
+    check(stepFor(plan, "Low-R") == nil, "low alt excluded by default")
+    check(stepFor(plan, "LowIn-R") ~= nil, "low alt with include=true in plan")
+    check(stepFor(plan, "MaxOut-R") == nil, "max alt with include=false excluded")
+    eq(plan.totals.altsEligible, 2, "two eligible alts")
+
+    db.settings.includeLowLevel = true
+    plan = P.Build(db, NOW)
+    check(stepFor(plan, "Low-R") ~= nil, "low alt included via includeLowLevel")
+    check(stepFor(plan, "MaxOut-R") == nil, "explicit false still wins")
+end
+
+-- 4. wqUnlocked required, unless the user ticked the alt (include = true)
+do
+    local db = newDB()
+    addChar(db, "Locked-R", { wqUnlocked = false })
+    addQuest(db, 1, {})
+    local plan = P.Build(db, NOW)
+    eq(#plan.steps, 0, "no steps for locked alts")
+    eq(plan.totals.altsEligible, 0, "no eligible alts")
+    check(adviceHas(plan, "No eligible alts"), "advice explains no eligible alts")
+
+    addChar(db, "LockedIn-R", { wqUnlocked = false, include = true })
+    plan = P.Build(db, NOW)
+    check(stepFor(plan, "LockedIn-R") ~= nil, "ticked alt planned even without seen WQs")
+    check(stepFor(plan, "Locked-R") == nil, "unticked locked alt still excluded")
+end
+
+-- 5. type filters
+do
+    local db = newDB()
+    addChar(db, "A-R")
+    addQuest(db, 1, { pvp = true })
+    addQuest(db, 2, { petBattle = true })
+    addQuest(db, 3, { profession = true })
+    addQuest(db, 4, { elite = true })
+    addQuest(db, 5, { dungeon = true })
+    addQuest(db, 6, {})
+    local ids = questIds(P.Build(db, NOW).steps[1])
+    check(not ids[1] and not ids[2] and not ids[3] and not ids[5], "pvp/pet/prof/dungeon excluded by default")
+    check(ids[4] and ids[6], "elite and plain quests kept by default")
+
+    db.settings = { excludePvP = false, excludePetBattle = false, excludeProfession = false,
+                    excludeElite = true, excludeDungeon = false }
+    ids = questIds(P.Build(db, NOW).steps[1])
+    check(ids[1] and ids[2] and ids[3] and ids[5] and ids[6], "filters off keeps those types")
+    check(not ids[4], "excludeElite removes elite")
+end
+
+-- 5b. minGold
+do
+    local db = newDB({ minGold = 500 })
+    addChar(db, "A-R")
+    addQuest(db, 1, { gold = 100 })
+    addQuest(db, 2, { gold = 500 })
+    local ids = questIds(P.Build(db, NOW).steps[1])
+    check(not ids[1] and ids[2], "minGold threshold applied")
+end
+
+-- 5c. zero / unknown gold never planned
+do
+    local db = newDB()
+    addChar(db, "A-R")
+    addQuest(db, 1, { gold = 0 })
+    local q = addQuest(db, 2, {})
+    q.gold = nil
+    eq(#P.Build(db, NOW).steps, 0, "gold 0 / nil quests not planned")
+end
+
+-- 6. expired quests ignored
+do
+    local db = newDB()
+    addChar(db, "A-R")
+    addQuest(db, 1, { hours = -1 })
+    addQuest(db, 2, { hours = 5 })
+    local plan = P.Build(db, NOW)
+    local ids = questIds(stepFor(plan, "A-R"))
+    check(not ids[1] and ids[2], "expired quest ignored")
+    eq(plan.totals.questsAvailable, 1, "questsAvailable counts only live quests")
+end
+
+-- 7. budget: overflow goes to later, urgent overflow flagged
+do
+    -- costs: urgent zone 1 quest = 4 + 3 = 7, +2 login = 9; other zone = 7
+    local db = newDB({ dailyBudgetMinutes = 10 })
+    addChar(db, "A-R")
+    addQuest(db, 1, { gold = 100, hours = 2, mapID = 1, zone = "Urgent" })
+    addQuest(db, 2, { gold = 100, hours = 72, mapID = 2, zone = "Slow" })
+    local plan = P.Build(db, NOW)
+    local b = stepFor(plan, "A-R").bundles
+    check(b[1].later == false and b[1].urgent, "urgent bundle fits budget")
+    check(b[2].later == true and b[2].overBudget == false, "non-urgent overflow is later, not over budget")
+    eq(plan.totals.gold, 100 * G, "only in-budget gold counted")
+    eq(plan.totals.goldLater, 100 * G, "later gold tracked")
+    eq(plan.totals.minutes, 9, "minutes include login once")
+    eq(plan.totals.overBudgetQuests, 0, "no over-budget urgent quests")
+    check(adviceHas(plan, "budget"), "budget advice present")
+    check(adviceHas(plan, "later sessions"), "advice mentions later sessions")
+
+    db.settings.dailyBudgetMinutes = 5
+    plan = P.Build(db, NOW)
+    b = stepFor(plan, "A-R").bundles
+    check(b[1].urgent and b[1].later and b[1].overBudget, "urgent bundle over budget is flagged")
+    eq(plan.totals.overBudgetQuests, 1, "one urgent quest will expire")
+    eq(plan.totals.gold, 0, "nothing fits")
+    check(adviceHas(plan, "expire unfinished"), "advice warns about expiring quests")
+end
+
+-- 8. totals add up
+do
+    local db = newDB({ dailyBudgetMinutes = 20 })
+    addChar(db, "A-R")
+    addChar(db, "B-R", { level = 89 , include = true })
+    for i = 1, 6 do
+        addQuest(db, i, { gold = 100 * i, hours = (i % 2 == 0) and 3 or 50, mapID = (i % 3) + 1, zone = "Z" .. ((i % 3) + 1) })
+    end
+    local plan = P.Build(db, NOW)
+    local g, m, gl = 0, 0, 0
+    for _, s in ipairs(allSteps(plan)) do
+        local sg, sgl = 0, 0
+        for _, b in ipairs(s.bundles) do
+            local qg = 0
+            for _, q in ipairs(b.quests) do qg = qg + q.gold end
+            eq(qg, b.gold, "bundle gold equals its quests")
+            if b.later then sgl = sgl + b.gold else sg = sg + b.gold end
+        end
+        eq(sg, s.gold, "step gold equals in-budget bundles")
+        g, m, gl = g + s.gold, m + s.minutes, gl + sgl
+    end
+    eq(g, plan.totals.gold, "totals.gold = sum of steps")
+    eq(m, plan.totals.minutes, "totals.minutes = sum of steps")
+    eq(gl, plan.totals.goldLater, "totals.goldLater = sum of later bundles")
+    eq(plan.totals.gold + plan.totals.goldLater, plan.totals.allGold, "gold + later = allGold")
+    check(plan.totals.minutes <= 20, "minutes within budget")
+    eq(plan.totals.questsAvailable, 6, "questsAvailable")
+    eq(plan.totals.altsEligible, 2, "altsEligible")
+end
+
+-- 9. advice strings
+do
+    local db = newDB()
+    addChar(db, "A-R", { name = "Alpha" })
+    addChar(db, "B-R", { name = "Bravo", lastScan = NOW - 3 * 24 * H })
+    addQuest(db, 1, { gold = 1000, hours = 3 })
+    addQuest(db, 2, { gold = 2000, hours = 60, mapID = 2, zone = "Z2" })
+    local plan = P.Build(db, NOW)
+    check(adviceHas(plan, "expires? within 12h"), "urgent advice")
+    check(adviceHas(plan, "do these first"), "urgent advice call to action")
+    check(adviceHas(plan, "Every gold WQ on every alt"), "all-in advice")
+    check(adviceHas(plan, "/hour"), "gold per hour advice")
+    check(adviceHas(plan, "Best single character"), "best character advice")
+    check(adviceHas(plan, "Log in Bravo to refresh"), "stale alt advice")
+    check(not adviceHas(plan, "Log in Alpha"), "fresh alt not flagged stale")
+    check(not adviceHas(plan, "budget"), "no budget advice without a budget")
+end
+
+-- 10. alt ordering and rest of helpers
+do
+    local db = newDB()
+    addChar(db, "Low-R", { level = 70, include = true })
+    addChar(db, "B-R", { level = 90 })
+    addChar(db, "A-R", { level = 90 })
+    local list = P.SortedChars(db)
+    eq(list[1].key, "A-R", "max level, name order")
+    eq(list[2].key, "B-R", "max level, name order 2")
+    eq(list[3].key, "Low-R", "low level last")
+    eq(P.GoldText(12345678900), "1,234,567g", "GoldText with commas")
+
+    addQuest(db, 1, { gold = 10 })
+    addQuest(db, 2, { gold = 20 })
+    db.chars["A-R"].completed[1] = NOW + 5
+    local gold, n = P.Remaining(db, NOW, "A-R")
+    eq(gold, 20 * G, "Remaining gold")
+    eq(n, 1, "Remaining count")
+    local stats = P.QuestStats(db, NOW)
+    eq(#stats, 2, "QuestStats entries")
+    eq(stats[1].done, 1, "QuestStats done count")
+    eq(stats[1].eligible, 3, "QuestStats eligible count")
+end
+
+-- 11. max-level alts come before low-level alts even when the low alt's
+--     bundle has a better gold/min (more undone quests in the zone)
+do
+    local db = newDB()
+    addChar(db, "Max-R", { level = 90 })
+    addChar(db, "Low-R", { level = 80, include = true })
+    addQuest(db, 1, { gold = 100 })
+    addQuest(db, 2, { gold = 100 })
+    db.chars["Max-R"].completed[2] = NOW + 5 -- Max has fewer quests left -> lower rate
+    local plan = P.Build(db, NOW)
+    eq(plan.steps[1].charKey, "Max-R", "max-level alt planned first")
+    eq(plan.steps[2].charKey, "Low-R", "low-level alt planned after")
+end
+
+-- 12. quests an alt is locked out of (faction/renown gated) are skipped for
+--     that alt only, and not counted as eligible in QuestStats
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addChar(db, "B-R", { level = 90 })
+    addQuest(db, 1, { gold = 100 })
+    addQuest(db, 2, { gold = 100 })
+    db.chars["B-R"].locked = { [1] = NOW + 100 }
+    local plan = P.Build(db, NOW)
+    local perAlt = {}
+    for _, step in ipairs(plan.steps) do
+        local ids = {}
+        for _, b in ipairs(step.bundles) do
+            for _, q in ipairs(b.quests) do ids[q.questID] = true end
+        end
+        perAlt[step.charKey] = ids
+    end
+    check(perAlt["A-R"][1] and perAlt["A-R"][2], "unlocked alt keeps both quests")
+    check(not perAlt["B-R"][1] and perAlt["B-R"][2], "locked alt skips quest 1 only")
+    eq(plan.totals.allGold, 300 * G, "locked quest not counted in totals")
+    local gold = P.Remaining(db, NOW, "B-R")
+    eq(gold, 100 * G, "Remaining excludes locked quest")
+    local stats = P.QuestStats(db, NOW)
+    local s1 = stats[1].id == 1 and stats[1] or stats[2]
+    eq(s1.eligible, 1, "locked alt not eligible for quest 1")
+    eq(s1.locked, 1, "locked count reported")
+end
+
+-- 13. measured times: samples, per-alt speed, fallbacks, and use in Build
+do
+    local db = newDB()
+    addChar(db, "Fast-R", { level = 90 })
+    addChar(db, "Slow-R", { level = 90 })
+    addQuest(db, 1, { gold = 100 })
+    addQuest(db, 2, { gold = 100 })
+
+    -- no data yet -> setting
+    local m, src = P.QuestMinutes(db, "Fast-R", 1)
+    eq(m, 4, "no timing -> minutesPerQuest")
+    eq(src, "setting", "source is setting")
+
+    -- outliers rejected
+    check(not P.RecordSample(db, "Fast-R", 1, 5), "5s sample rejected")
+    check(not P.RecordSample(db, "Fast-R", 1, 3 * 3600), "3h sample rejected")
+    check(not P.RecordGap(db, 2), "2s gap rejected")
+
+    -- quest 1 timed at 120s by Fast; quest-specific average used
+    check(P.RecordSample(db, "Fast-R", 1, 120), "120s sample accepted")
+    m, src = P.QuestMinutes(db, "Fast-R", 1)
+    eq(src, "quest", "quest average used once timed")
+    eq(m, (120 + 60) / 60, "quest avg + default 60s gap")
+
+    -- quest 2 untimed, only 1 overall sample -> still setting
+    m, src = P.QuestMinutes(db, "Fast-R", 2)
+    eq(src, "setting", "overall average needs 3 samples")
+
+    -- Slow takes twice as long on quest 1, three times -> ratio ~> 1
+    for _ = 1, 3 do P.RecordSample(db, "Slow-R", 1, 240) end
+    local ct = db.chars["Slow-R"].timing
+    eq(ct.n, 3, "slow alt has 3 ratio samples")
+    check(ct.ratio > 1.3, "slow alt ratio > 1 (" .. tostring(ct.ratio) .. ")")
+    check(db.chars["Fast-R"].timing == nil, "first-ever sample has no baseline, no ratio")
+    local slowM = P.QuestMinutes(db, "Slow-R", 1)
+    local fastM = P.QuestMinutes(db, "Fast-R", 1)
+    check(slowM > fastM, "slow alt estimated slower than fast alt")
+
+    -- now 4 overall samples -> quest 2 uses the overall average
+    m, src = P.QuestMinutes(db, "Fast-R", 2)
+    eq(src, "average", "overall average used for untimed quest")
+
+    -- measured gaps replace the 60s default after 3 samples
+    for _ = 1, 3 do P.RecordGap(db, 30) end
+    m = P.QuestMinutes(db, "Fast-R", 1)
+    eq(m, (db.timing.quests[1].avg + 30) / 60, "measured gap used")
+
+    -- a quest nobody has timed doesn't judge the alt's speed (would measure
+    -- quest length, not alt speed)
+    check(P.RecordSample(db, "Fast-R", 3, 600), "new quest sample accepted")
+    check(db.chars["Fast-R"].timing == nil, "no speed sample against overall average")
+
+    -- AFK outlier on a well-timed quest is rejected
+    check(not P.RecordSample(db, "Fast-R", 1, 2000), "3x outlier rejected")
+
+    -- slow alt's runs are stored normalised: quest avg is not simply its raw time
+    check(db.timing.quests[1].avg < 240, "quest average normalised below slow alt's raw time")
+
+    -- turning measured times off -> setting again
+    db.settings.useMeasuredTimes = false
+    m, src = P.QuestMinutes(db, "Slow-R", 1)
+    eq(src, "setting", "useMeasuredTimes=false ignores timing")
+    db.settings.useMeasuredTimes = true
+
+    -- Build uses the per-alt estimates
+    local plan = P.Build(db, NOW)
+    local mins = {}
+    for _, step in ipairs(plan.steps) do
+        for _, b in ipairs(step.bundles) do
+            for _, q in ipairs(b.quests) do
+                if q.questID == 1 then mins[step.charKey] = q.minutes end
+                check(q.timeSource ~= nil, "quest row has timeSource")
+            end
+        end
+    end
+    check(mins["Slow-R"] > mins["Fast-R"], "plan rows carry per-alt minutes")
+end
+
+-- 14. Special Assignments: planned without gold, ranked do-first, exempt
+--     from minGold and the elite filter, toggleable
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addQuest(db, 1, { gold = 900, mapID = 10, zone = "Big Gold Zone" })
+    addQuest(db, 2, { gold = 0, special = true, elite = true, mapID = 20, zone = "SA Zone",
+                      title = "Special Assignment: Test" })
+    db.settings.minGold = 50
+    db.settings.excludeElite = true
+    local plan = P.Build(db, NOW)
+    local bundles = plan.steps[1] and plan.steps[1].bundles or {}
+    eq(#bundles, 2, "both bundles planned")
+    eq(bundles[1] and bundles[1].zone, "SA Zone", "SA bundle ranked first despite 0 gold")
+    check(bundles[1] and bundles[1].special, "bundle flagged special")
+    check(bundles[1] and bundles[1].quests[1].special, "quest row flagged special")
+    eq(plan.totals.specialCount, 1, "special count")
+    check(adviceHas(plan, "Special Assignment"), "SA advice line")
+    eq(P.RewardText({ special = true, gold = 0 }), "cache", "RewardText cache")
+    eq(P.RewardText({ special = true, gold = 340000 }), "34g + cache", "RewardText gold + cache")
+    eq(P.RewardText({ gold = 340000 }), "34g", "RewardText plain")
+
+    db.settings.includeSpecialAssignments = false
+    plan = P.Build(db, NOW)
+    eq(plan.totals.specialCount, 0, "SA excluded when toggled off")
+    eq(#(plan.steps[1].bundles), 1, "only the gold bundle remains")
+end
+
+-- 14a. a locked SA stored from its map POI is planned until the real quest
+--      (same title) is known, then only the real quest is planned
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    local title = "Special Assignment: Ours Once More!"
+    local p = addQuest(db, -7001, { gold = 0, special = true, title = title, mapID = 20, zone = "Zul'Aman" })
+    p.poi = true
+    local plan = P.Build(db, NOW)
+    check(questIds(stepFor(plan, "A-R"))[-7001], "POI SA planned while no real quest known")
+    addQuest(db, 95500, { gold = 34, special = true, title = title, mapID = 20, zone = "Zul'Aman" })
+    plan = P.Build(db, NOW)
+    local ids = questIds(stepFor(plan, "A-R"))
+    check(ids[95500] and not ids[-7001], "real SA quest replaces the POI copy")
+end
+
+-- 14c. the per-alt unlock count read from the map tooltip (char.saNeed)
+--      overrides the 3-quest estimate
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addChar(db, "B-R", { level = 90 })
+    local p = addQuest(db, -8585, { gold = 0, special = true, mapID = 20, zone = "Voidstorm",
+                                    title = "Special Assignment: Precision Excision" })
+    p.poi = true
+    addQuest(db, 1, { gold = 100, mapID = 20, zone = "Voidstorm" })
+    db.chars["A-R"].saNeed = { [-8585] = 3 }  -- needs 3, run has 1 -> 2 more
+    db.chars["B-R"].saNeed = { [-8585] = 1 }  -- needs 1, run has 1 -> none
+    local plan = P.Build(db, NOW)
+    local a, b = stepFor(plan, "A-R"), stepFor(plan, "B-R")
+    eq(a.bundles[1].unlockExtra, 2, "A: tooltip says 3, run has 1 -> 2 extra")
+    eq(b.bundles[1].unlockExtra, nil, "B: tooltip says 1, run covers it")
+
+    -- unlocked on this alt (saNeed 0): no unlock note even with no other
+    -- quests in the zone run (the 3-quest estimate must not kick in)
+    db.quests[1] = nil
+    db.chars["A-R"].saNeed = { [-8585] = 0 }
+    plan = P.Build(db, NOW)
+    a = stepFor(plan, "A-R")
+    eq(a.bundles[1].unlockExtra, nil, "unlocked alt: no extra unlock quests")
+    local saRow = a.bundles[1].quests[#a.bundles[1].quests]
+    eq(saRow.unlockNeed, nil, "unlocked alt: no +N to unlock on the row")
+end
+
+-- 14d. FormatMinutes
+eq(P.FormatMinutes(45), "45 min", "minutes under an hour")
+eq(P.FormatMinutes(1003), "16h 43m", "hours and minutes")
+eq(P.FormatMinutes(60), "1h 00m", "exactly one hour")
+
+-- 14b. quests hidden by filters are reported, not silently dropped
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addQuest(db, 1, { gold = 100, pvp = true })
+    addQuest(db, 2, { gold = 100, pvp = true })
+    addQuest(db, 3, { gold = 100, petBattle = true })
+    addQuest(db, 4, { gold = 100 })
+    local plan = P.Build(db, NOW)
+    eq(plan.totals.hiddenByFilters, 3, "3 quests hidden by filters")
+    check(adviceHas(plan, "3 gold quests hidden by your filters %(PvP 2, pet battle 1%)"),
+        "hidden-by-filter tip lists counts per filter")
+    db.settings.excludePvP = false
+    db.settings.excludePetBattle = false
+    plan = P.Build(db, NOW)
+    eq(plan.totals.hiddenByFilters, 0, "nothing hidden once filters are off")
+    check(not adviceHas(plan, "hidden by your filters"), "no tip when nothing hidden")
+    eq(plan.totals.questsAvailable, 4, "PvP quests planned once allowed")
+end
+
+-- 15. per-character SA unlock: SA last in the run; missing unlock quests are
+--     counted (run + earlier completions in the zone) and add time
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addChar(db, "B-R", { level = 90 })
+    addQuest(db, 1, { gold = 0, special = true, mapID = 20, zone = "SA Zone", hours = 2 })
+    addQuest(db, 2, { gold = 100, mapID = 20, zone = "SA Zone", hours = 40 })
+    addQuest(db, 3, { gold = 100, mapID = 20, zone = "SA Zone", hours = 40 })
+    -- B already did quest 2 in this zone earlier: counts toward the unlock
+    db.chars["B-R"].completed[2] = NOW + 40 * H
+    local plan = P.Build(db, NOW)
+    local byAlt = {}
+    for _, step in ipairs(plan.steps) do byAlt[step.charKey] = step.bundles[1] end
+    local a, b = byAlt["A-R"], byAlt["B-R"]
+    eq(a.quests[#a.quests].questID, 1, "SA is last in A's run (despite expiring first)")
+    eq(a.unlockExtra, 1, "A: 2 quests in run -> needs 1 more")
+    eq(a.quests[#a.quests].unlockNeed, 1, "SA row carries unlockNeed")
+    eq(a.minutes, 4 * 4 + 3, "A: 2 quests + SA + 1 extra unlock quest at 4 min, + 3 travel")
+    -- B: quest 3 in the run + quest 2 done earlier = 2 -> still needs 1
+    eq(b.unlockExtra, 1, "B: earlier completion counted -> needs 1 more")
+    eq(b.minutes, 3 * 4 + 3, "B: quest 3 + SA + 1 extra, + travel")
+    -- once a third zone quest is done earlier, no extra is needed
+    db.chars["B-R"].completed[4] = NOW + 40 * H
+    addQuest(db, 4, { gold = 100, mapID = 20, zone = "SA Zone", hours = 40 })
+    plan = P.Build(db, NOW)
+    for _, step in ipairs(plan.steps) do byAlt[step.charKey] = step.bundles[1] end
+    eq(byAlt["B-R"].unlockExtra, nil, "B: unlock already covered")
+    eq(byAlt["B-R"].quests[#byAlt["B-R"].quests].unlockNeed, nil, "no unlock note when covered")
+end
+
+print(string.format("%d passed, %d failed", passed, failed))
+os.exit(failed == 0 and 0 or 1)

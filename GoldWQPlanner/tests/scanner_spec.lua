@@ -1,0 +1,304 @@
+-- Plain Lua tests for Scanner.lua's locked-quest detection, with the WoW API
+-- stubbed out.  Run from the addon folder:
+--   lua tests/scanner_spec.lua
+local base = (arg and arg[0] or ""):match("^(.*)[/\\]") or "."
+
+local passed, failed = 0, 0
+local function check(cond, msg)
+    if cond then passed = passed + 1 else failed = failed + 1; print("FAIL: " .. msg) end
+end
+
+-- ---- world state the stubs read -------------------------------------------
+local NOW = 1000000
+local MAP = 2405 -- Voidstorm
+local world = {
+    onMap = {},     -- [mapID] = { questID, ... } visible to the current char
+    completed = {}, -- [questID] = true for the current char
+    money = {},     -- [questID] = copper override (default 500g)
+    tag = {},       -- [questID] = tag info table
+    title = {},     -- [questID] = title override
+}
+
+-- ---- WoW globals used by Scanner.lua --------------------------------------
+function InCombatLockdown() return false end
+function GetTime() return 0 end
+function CreateFrame()
+    return { RegisterEvent = function() end, SetScript = function() end }
+end
+-- timers are collected; flushTimers() runs the queued callbacks
+local timers = {}
+C_Timer = { After = function(delay, fn) timers[#timers + 1] = { delay = delay, fn = fn } end }
+local function flushTimers()
+    local list = timers
+    timers = {}
+    for _, t in ipairs(list) do t.fn() end
+end
+
+-- ---- addon namespace stubs ------------------------------------------------
+local db = { quests = {}, chars = {} }
+local current = "A-R"
+local ns = {
+    db = db,
+    now = function() return NOW end,
+    Prune = function() end,
+    print = function() end,
+    Fire = function() end,
+}
+function ns.RegisterCurrentChar()
+    local c = db.chars[current]
+    if not c then c = { completed = {}, level = 90, maxLevel = 90 }; db.chars[current] = c end
+    return c
+end
+ns.api = {
+    GetMapChildren = function() return nil end,
+    GetQuestsOnMap = function(mapID)
+        local out = {}
+        for _, id in ipairs(world.onMap[mapID] or {}) do
+            out[#out + 1] = { questID = id, mapID = mapID, x = 0.5, y = 0.5 }
+        end
+        return out
+    end,
+    IsWorldQuest = function() return true end,
+    GetTimeLeftSeconds = function() return 3600 * 20 end,
+    HaveRewardData = function() return true end,
+    RequestRewardData = function() end,
+    GetRewardMoney = function(id) return world.money[id] or 500 * 10000 end,
+    GetTagInfo = function(id) return world.tag[id] end,
+    GetQuestTitle = function(id) return world.title[id] or ("Quest " .. id) end,
+    GetQuestZoneID = function() return MAP end,
+    GetMapName = function() return "Voidstorm" end,
+    IsCompleted = function(id) return world.completed[id] == true end,
+    GetSecondsUntilWeeklyReset = function() return 3 * 86400 end,
+    GetAreaPOIsForMap = function(mapID)
+        local out = {}
+        for poiID in pairs((world.pois or {})[mapID] or {}) do out[#out + 1] = poiID end
+        return out
+    end,
+    GetAreaPOIInfo = function(mapID, poiID) return ((world.pois or {})[mapID] or {})[poiID] end,
+    GetAreaPOISecondsLeft = function() return nil end,
+}
+
+local chunk = assert(loadfile(base .. "/../Scanner.lua"))
+chunk("GoldWQPlanner", ns)
+local Scan = ns.Scanner.Scan
+
+-- 1. Alt A (faction X) sees quests 1 (faction-locked) and 2.
+world.onMap[MAP] = { 1, 2 }
+Scan("test")
+check(db.quests[1] and db.quests[2], "A recorded both quests")
+check(not next(db.chars["A-R"].locked), "A is not locked out of anything")
+
+-- 2. Alt B scans right away: quest 1 is too fresh to judge (grace period).
+current = "B-R"
+world.onMap[MAP] = { 2 }
+Scan("test")
+check(db.chars["B-R"].locked[1] == nil, "fresh quest not marked locked")
+
+-- 3. Ten minutes later B scans again and still can't see quest 1 -> locked.
+NOW = NOW + 600
+Scan("test")
+check(db.chars["B-R"].locked[1] ~= nil, "B locked out of quest 1")
+check(db.chars["B-R"].locked[2] == nil, "B not locked out of quest 2")
+
+-- 4. Alt C completed quest 1 already (completed WQs vanish from the map):
+--    that is a completion, not a lock.
+current = "C-R"
+world.completed = { [1] = true }
+Scan("test")
+check(db.chars["C-R"].completed[1] ~= nil, "C has quest 1 completed")
+check(db.chars["C-R"].locked[1] == nil, "completed quest not marked locked")
+world.completed = {}
+
+-- 5. Map returned no data at all (not loaded yet): no locks inferred.
+current = "D-R"
+world.onMap[MAP] = {}
+Scan("test")
+check(db.chars["D-R"].locked == nil or not next(db.chars["D-R"].locked),
+    "empty map scan infers no locks")
+
+-- 6. If B later sees quest 1 (e.g. after switching faction), the lock clears.
+current = "B-R"
+world.onMap[MAP] = { 1, 2 }
+Scan("test")
+check(db.chars["B-R"].locked[1] == nil, "lock cleared once the quest is visible")
+
+-- 7. Special Assignments: kept without gold (Capstone tag or title prefix),
+--    and never inferred as locked for an alt that can't see them yet
+current = "A-R"
+world.onMap[MAP] = { 1, 2, 20, 21, 22 }
+world.money[20] = 0; world.tag[20] = { worldQuestType = 17 }           -- Capstone
+world.money[21] = 0; world.title[21] = "Special Assignment: Shade and Claw"
+world.money[22] = 0                                                    -- plain 0g WQ
+Scan("test")
+check(db.quests[20] and db.quests[20].special, "Capstone-tagged SA recorded")
+check(db.quests[20] and db.quests[20].gold == 0, "SA recorded with 0 gold")
+check(db.quests[21] and db.quests[21].special, "title-prefix SA recorded")
+check(db.quests[22] == nil, "normal 0g world quest still ignored")
+
+current = "E-R" -- hasn't unlocked the SAs: they're hidden from its map
+world.onMap[MAP] = { 1, 2 }
+NOW = NOW + 600
+Scan("test")
+check(db.chars["E-R"].locked[20] == nil and db.chars["E-R"].locked[21] == nil,
+    "hidden SA not marked locked")
+
+-- 7b. SA with no timer and not flagged as a world quest is still kept,
+--     expiring at the weekly reset
+local realIsWQ, realLeft = ns.api.IsWorldQuest, ns.api.GetTimeLeftSeconds
+ns.api.IsWorldQuest = function(id) return id ~= 30 and realIsWQ(id) end
+ns.api.GetTimeLeftSeconds = function(id) if id == 30 then return nil end return realLeft(id) end
+ns.api.GetSecondsUntilWeeklyReset = function() return 2 * 86400 end
+current = "A-R"
+world.onMap[MAP] = { 1, 2, 30 }
+world.money[30] = 0; world.tag[30] = { worldQuestType = 17 }
+Scan("test")
+check(db.quests[30] and db.quests[30].special, "SA without WQ flag / timer recorded")
+check(db.quests[30] and db.quests[30].expiresAt == NOW + 2 * 86400, "SA expires at weekly reset")
+ns.api.IsWorldQuest, ns.api.GetTimeLeftSeconds = realIsWQ, realLeft
+
+-- 7c. locked Special Assignment shown only as a map POI is recorded under
+--     -poiID; other POIs are ignored
+world.pois = {
+    [MAP] = {
+        [7001] = { name = "Special Assignment: Ours Once More!", atlasName = "worldquest-icon-specialassignment-locked" },
+        [7002] = { name = "Some Flight Point", atlasName = "taxinode" },
+        [7003] = { name = "Unnamed", atlasName = "Worldquest-Capstone-Locked" },
+    },
+}
+current = "B-R"
+world.onMap[MAP] = { 1, 2 }
+Scan("test")
+local poiQ = db.quests[-7001]
+check(poiQ and poiQ.special and poiQ.poi, "SA POI recorded as special")
+check(poiQ and poiQ.title == "Special Assignment: Ours Once More!", "SA POI title kept")
+-- "Ours Once More!" has known quest IDs; the stub reports 20h for them
+check(poiQ and poiQ.expiresAt == NOW + 3600 * 20, "SA POI time taken from its quest ID")
+check(poiQ and poiQ.timeSource == "quest id", "SA time source recorded")
+local unk = db.quests[-7003]
+check(unk and unk.expiresAt == NOW + ns.api.GetSecondsUntilWeeklyReset(), "unknown SA falls back to weekly reset")
+check(db.quests[-7002] == nil, "non-SA POI ignored")
+check(db.quests[-7003] and db.quests[-7003].special, "SA detected by atlas name")
+check(db.chars["B-R"].locked[-7001] == nil, "SA POI never inferred as locked")
+-- 7d. an alt that sees neither the SA POI nor the real SA quest (while the
+--     map's POIs load) has completed it; an alt that sees the POI hasn't
+world.pois = {
+    [MAP] = {
+        [7001] = { name = "Special Assignment: Ours Once More!", atlasName = "worldquest-icon-specialassignment-locked" },
+        [7002] = { name = "Some Flight Point", atlasName = "taxinode" },
+    },
+}
+current = "B-R"
+Scan("test")
+check(not (db.chars["B-R"].completed or {})[-7001], "alt seeing the locked POI hasn't completed it")
+world.pois = { [MAP] = { [7002] = { name = "Some Flight Point", atlasName = "taxinode" } } }
+current = "Done-R"
+Scan("test")
+check(db.chars["Done-R"].completed[-7001] ~= nil, "alt seeing no POI and no quest has completed it")
+-- an alt with the SA's quest ID flagged completed is done, even if the POI
+-- were still visible
+world.pois = {
+    [MAP] = {
+        [7001] = { name = "Special Assignment: Ours Once More!", atlasName = "worldquest-icon-specialassignment-locked" },
+    },
+}
+world.completed = { [91796] = true }
+current = "QDone-R"
+Scan("test")
+check(db.chars["QDone-R"].completed[-7001] ~= nil, "SA completion detected via its quest ID")
+world.completed = {}
+-- an alt whose map POIs didn't load at all: no inference
+world.pois = {}
+current = "NoData-R"
+Scan("test")
+check(not (db.chars["NoData-R"].completed or {})[-7001], "no POI data -> no completion inferred")
+world.pois = nil
+
+-- 7g. unlocking a Special Assignment clears the "+N to unlock" for that alt
+do
+    -- (a) icon switches from the locked graphic to an unlocked one
+    world.pois = {
+        [MAP] = {
+            [7001] = { name = "Special Assignment: Ours Once More!", atlasName = "worldquest-Capstone-questmarker-epic" },
+        },
+    }
+    current = "Unl-R"
+    world.onMap[MAP] = { 1, 2 }
+    Scan("test")
+    check(db.chars["Unl-R"].saNeed[-7001] == 0, "unlocked icon -> 0 needed")
+
+    -- (b) the real SA quest becomes visible (and the icon is gone)
+    world.pois = { [MAP] = { [7002] = { name = "Some Flight Point", atlasName = "taxinode" } } }
+    world.onMap[MAP] = { 1, 2, 50 }
+    world.money[50] = 0
+    world.title[50] = "Special Assignment: Ours Once More!"
+    world.tag[50] = { worldQuestType = 17 }
+    current = "Unl2-R"
+    Scan("test")
+    check(db.chars["Unl2-R"].saNeed[50] == 0, "real SA quest visible -> 0 needed for it")
+    check(db.chars["Unl2-R"].saNeed[-7001] == 0, "...and for its map-icon copy")
+    check(not db.chars["Unl2-R"].completed[-7001], "unlocked (quest visible) is not treated as completed")
+    world.pois = nil
+    world.onMap[MAP] = { 1, 2 }
+end
+
+-- 7e. parsing the map tooltip's widget texts (as seen in 12.1.7)
+local PD, PU = ns.Scanner.ParseDuration, ns.Scanner.ParseUnlockNeed
+check(PD("Time Left: 6 |4Day:Days; 19 |4Hour:Hours;") == 6 * 86400 + 19 * 3600, "parse days+hours")
+check(PD("Time Left: 3 |4Day:Days; 7 |4Hour:Hours;") == 3 * 86400 + 7 * 3600, "parse 3d 7h")
+check(PD("Time Left: 45 |4Minute:Minutes;") == 45 * 60, "parse minutes")
+check(PD("Time Left: 1 |4Day:Days;") == 86400, "parse singular day")
+check(PD("no numbers here") == nil, "unparseable -> nil")
+check(PU("Complete 1 |4world quest:world quests; in Zul'Aman to unlock") == 1, "unlock need 1")
+check(PU("Complete 3 |4world quest:world quests; in Voidstorm to unlock") == 3, "unlock need 3")
+
+-- 7f. a quest whose timer is briefly unreported keeps its known expiry
+--     (regression: urgent quests jumped to the weekly reset and Step 0
+--     emptied); normal quests with no timer and no known expiry are skipped
+do
+    local realLeft = ns.api.GetTimeLeftSeconds
+    current = "A-R"
+    world.onMap[MAP] = { 40, 41 }
+    ns.api.GetTimeLeftSeconds = function(id) if id == 40 then return 2 * 3600 end return realLeft(id) end
+    Scan("test")
+    local before = db.quests[40] and db.quests[40].expiresAt
+    check(before == NOW + 2 * 3600, "urgent quest recorded with 2h left")
+    ns.api.GetTimeLeftSeconds = function(id) if id == 40 or id == 41 then return nil end return realLeft(id) end
+    db.quests[41] = nil
+    Scan("test")
+    check(db.quests[40] and db.quests[40].expiresAt == before, "missing timer keeps the known expiry")
+    check(db.quests[41] == nil, "plain quest with no timer and no known expiry not recorded")
+    ns.api.GetTimeLeftSeconds = realLeft
+end
+
+-- 8. max-level alt in a spot with no quest data (e.g. a PvP zone): an empty
+--    scan isn't "not unlocked"; it's flagged scanEmpty and retried
+flushTimers()          -- let any retry queued by earlier sections run
+timers = {}
+current = "F-R"
+world.onMap[MAP] = {}
+NOW = NOW + 600
+Scan("login")
+local F = db.chars["F-R"]
+check(F.scanEmpty == true, "empty scan flagged as no data")
+check(not F.wqUnlocked, "empty scan doesn't claim unlocked")
+check(timers[1] and timers[1].delay == 15, "retry scheduled after empty scan")
+flushTimers()
+check(timers[1] and timers[1].delay == 60, "second retry backs off to 60s")
+timers = {}
+
+-- 9. completing a tracked WQ proves WQs are unlocked, even with an empty map
+current = "G-R"
+world.completed = { [2] = true }
+Scan("login")
+check(db.chars["G-R"].wqUnlocked == true, "completion marks alt unlocked")
+world.completed = {}
+
+-- 10. inside an instance: no scan at all
+function IsInInstance() return true, "pvp" end
+current = "H-R"
+Scan("login")
+check(db.chars["H-R"] == nil, "no scan inside an instance")
+IsInInstance = nil
+
+print(string.format("%d passed, %d failed", passed, failed))
+os.exit(failed == 0 and 0 or 1)

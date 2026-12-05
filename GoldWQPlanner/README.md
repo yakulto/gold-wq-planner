@@ -1,0 +1,98 @@
+# Gold WQ Planner
+
+World of Warcraft Retail addon (Midnight, patch 12.1.x). If you play many alts and want every gold-reward world quest on every character, it does three things:
+
+- scans gold world quests on each character you log in and stores them account-wide,
+- remembers which alt has already completed which quest,
+- plans which alts should do which quests: urgent (expiring) quests first, max-level alts first, low-level alts optional.
+
+It has no libraries and no hard dependencies. ElvUI is supported (skin and a DataText).
+
+## Install
+
+Copy the `GoldWQPlanner` folder into `World of Warcraft\_retail_\Interface\AddOns\` and restart the game (or `/reload`).
+
+## Slash commands
+
+| Command | Action |
+| --- | --- |
+| `/gwq` or `/goldwq` | Toggle the window |
+| `/gwq scan` | Scan world quests on this character now |
+| `/gwq reset` | Delete all stored data (asks first) |
+| `/gwq debug` | Log every quest on the Midnight maps and why it's kept or skipped, then show the log |
+| `/gwq log` | Show the debug log in a copyable window (`/gwq log clear` empties it) |
+| `/gwq help` | List commands |
+
+## Sending a debug log
+
+1. Go to a Midnight zone (ideally one where you see the problem on the world map) and type `/gwq debug`.
+2. In the window that opens, click the text, press **Ctrl+A**, then **Ctrl+C**, and paste it into the chat.
+
+The log also records scans, skipped or empty scans, quest timings and addon errors as you play (last 500 lines). It's saved with the addon's data, so after a `/reload` or logout it's also in `World of Warcraft\_retail_\WTF\Account\<account>\SavedVariables\GoldWQPlanner.lua`.
+
+You can also open it from the addon compartment (the addon button next to the minimap): click **Gold WQ Planner**; hovering shows the gold quests left on the current character.
+
+At the top, **Step 0 — Urgent** collects every quest expiring within the urgent window (default 12h), one row per quest: "0.1 Undercover Hunt · Slayer's Rise", how many alts still need it, the gold per alt (×N), time left and total time. Click a quest row to list those alts (and set a waypoint for the one you're on). Those quests aren't repeated below; each alt's other quests follow in the regular steps.
+
+Special Assignments show as "SA <name>" with "+N to unlock" when that alt still needs quests in the zone; hover for the full title. Rows you can click for a waypoint (your current character) have a map pin. Long times show as hours ("16h 43m"). The **Tips** section folds away with a click.
+
+The rest of the **Plan** tab is your route, in order: "Step 1 — <alt>", then numbered zones ("1.1 Zul'Aman") and their quests, under column headers (Reward, Time left, Est.). Click an alt's row to collapse or expand it (remembered between sessions), or use **Expand all / Collapse all**. The totals line shows gold and time for the whole route; the **Tips** section above it summarises urgent quests, Special Assignments, the best single character and alts that need a fresh login.
+
+An alt shows "No WQs seen (tick to add)" on the Alts tab until a scan on it sees a Midnight world quest or it has completed one. Ticking it forces it into the plan anyway. Scans are skipped inside instances; in places where the quest data doesn't load (some PvP areas) the alt shows "No data here - rescanning" and the addon retries and rescans on the next zone change.
+
+At the top right of the window, **Scan now** rescans (same as `/gwq scan`), and the **padlock** locks the window: while locked, Esc and other panels don't close it, it can't be dragged, and it reopens after `/reload` or login if it was open. Click the padlock again to unlock.
+
+The window has four tabs: **Plan**, **Quests**, **Alts** and **Options**. Clicking a quest row on the Plan tab sets a map waypoint, if the row belongs to the character you are logged in on. The addon is also listed in the Blizzard AddOns settings and registers a LibDataBroker launcher when LibDataBroker is present. With ElvUI loaded, a "Gold WQ" DataText shows the gold still available to the current character.
+
+## How the plan is computed
+
+The active world quest set is the same for every character, and gold is paid per character, so doing a gold quest on N alts earns N times the gold. The only cost is playtime.
+
+1. **Eligible alts**: explicitly included alts, or max-level alts, or any alt when "Include low-level alts" is on. An alt must have seen world quests at least once ("WQs unlocked"). Order: max level first, then level, then name.
+2. **Candidate quests**: not expired, gold reward at or above the minimum, and not hidden by the type filters (PvP, pet battle, profession, elite, dungeon/raid).
+3. **Bundles**: for each eligible alt and zone, the quests that alt has not completed (or is locked out of). Cost is the sum of each quest's estimated minutes for that alt (measured, see below, or minutes-per-quest) plus travel-per-zone. Each alt also pays a login cost once.
+4. **Urgent**: a quest is urgent when it expires within the configured number of hours (default 12).
+5. **Ordering**: urgent bundles first, then everything else. Within each group, max-level alts come before low-level alts, then bundles are ranked by gold per minute (urgent gold per minute for urgent bundles). Ties favour an alt that is already logged in.
+6. **Daily budget** (optional): bundles that do not fit are marked "later". Urgent bundles that do not fit are flagged "will expire - over budget".
+7. **Advice** lines at the top of the Plan tab summarise urgent gold, the all-in estimate, the best single character, budget status, and alts with stale data.
+
+## Special Assignments
+
+Special Assignments (Capstone world quests, title "Special Assignment: ...") are included even when they pay little or no direct gold, because their main reward is a weekly cache (gold, crests, gear). They're detected by their quest tag, with the title as a fallback.
+
+- They're ranked with the urgent "do first" quests. Their reward shows as `cache` or `34g + cache`.
+- Each one unlocks **per character** after 3 other world quests in its zone. It's planned for every eligible alt, placed last in that alt's zone run. The other gold quests in the run, plus gold quests that alt already completed in the zone, count toward the 3. If that's short, the row shows `(+N other WQ here to unlock)` and the extra quests' time is added to the estimate. (Non-gold quests the alt did earlier aren't tracked, so the count can be pessimistic.) An alt that hasn't unlocked one yet is never marked "locked out" of it.
+- The minimum-gold and elite filters don't hide them. Turn them off with **Include Special Assignments** on the Options tab.
+
+## Measured quest times
+
+The addon times every gold world quest you do, on every alt: from entering the quest area to turning it in, pausing while you are outside the area. It also measures the gap between finishing one quest and starting the next (travel).
+
+- Each quest keeps its own moving average (account-wide), weighted towards your last ~10 runs.
+- Each alt gets a speed factor (shown on the Alts tab, e.g. `0.8x` faster, `1.4x` slower) after 3 timed quests, so undergeared alts are planned with longer times.
+- The plan uses the quest's own average, or your overall average for quests not timed yet (after 3 samples), plus your average travel gap. Until then it falls back to **Minutes per quest** from Options; those rows are marked `*`.
+- Samples under 15 seconds or over 45 minutes are ignored, as is a run more than 3x a quest's established average (AFK in the area). A quest that was already active at a login or `/reload`, or running during a loading screen, is not timed.
+- Doing overlapping world quests at the same time splits the shared time between them, so stacking quests doesn't make an alt look slow.
+- An alt's speed is only judged against quests that already have timed runs, and quest averages are stored relative to an average-speed alt, so a slow alt's runs don't inflate the estimate for your other alts.
+- Travel gaps (up to 5 min) are only recorded when the next quest is completed; flying through a quest area doesn't count.
+- Turn it off or reset it on the Options tab.
+
+## Faction / renown locked quests
+
+Some world quests only show for some characters (for example faction-gated quests in the Voidstorm). The addon detects this per alt automatically: if another alt has seen a quest for at least 5 minutes and this alt's scan of the same, loaded map does not list it (and it hasn't completed it), the quest is marked locked for this alt and left out of its plan. If the alt later sees the quest (new faction, renown unlocked), the lock clears on the next scan. An alt that hasn't logged in since a quest appeared is assumed able to do it until its next scan.
+
+## Known limitations
+
+- Each alt must log in once (and again later) to record its world quest completions. The addon cannot read another character's quest flags.
+- Gold reward data loads asynchronously. Quests whose reward has not loaded yet are not planned until it does (the scanner retries a few times; `/gwq scan` retries on demand).
+- Completion and expiry times are estimates derived from the quest time left at scan time.
+- Nothing is scanned and the window cannot be opened during combat.
+- Map IDs for the Midnight zones are hard-coded in `Scanner.lua`, plus all child maps of Quel'Thalas. If Blizzard changes them, update `ZONE_MAPS`.
+
+## Development
+
+`Planner.lua` is pure Lua 5.1 with no WoW API calls. Run the tests from the addon folder with a plain Lua 5.1 interpreter:
+
+```
+lua tests/planner_spec.lua
+```
