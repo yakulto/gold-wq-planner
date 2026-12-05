@@ -646,7 +646,7 @@ function Scanner.Scan(reason, manual)
                     seenLog[key] = n
                     local q = ns.db.quests[key]
                     Log("SA %s: %s", tostring(q and q.title or key),
-                        n == 0 and "unlocked on this character" or (n .. " more world quests to unlock"))
+                        n == 0 and "unlocked on this character" or (n .. (n == 1 and " more world quest to unlock" or " more world quests to unlock")))
                 end
             end
         end
