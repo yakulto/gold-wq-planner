@@ -64,6 +64,65 @@ StaticPopupDialogs["GOLDWQPLANNER_RESET_TIMES"] = {
     preferredIndex = 3,
 }
 
+-- Shift-click a quest: type how many minutes it takes (empty/0 clears).
+local function PopupEditBox(popup)
+    return popup.editBox or popup.EditBox or (popup.GetEditBox and popup:GetEditBox())
+end
+
+local function ApplyMinutes(popup, questID)
+    local eb = PopupEditBox(popup)
+    local v = eb and tonumber(eb:GetText())
+    if not ns.db or not questID then return end
+    ns.Planner.SetManualMinutes(ns.db, questID, v)
+    ns:Fire("DATA_UPDATED")
+end
+
+StaticPopupDialogs["GOLDWQPLANNER_SET_MINUTES"] = {
+    text = "Minutes for %s?\n(leave empty to clear)",
+    button1 = OKAY,
+    button2 = CANCEL,
+    hasEditBox = 1,
+    maxLetters = 4,
+    OnShow = function(self, questID)
+        local eb = PopupEditBox(self)
+        local cur = ns.db and ns.db.manualMinutes and ns.db.manualMinutes[questID]
+        if eb then
+            eb:SetText(cur and tostring(cur) or "")
+            eb:SetFocus()
+            eb:HighlightText()
+        end
+    end,
+    OnAccept = function(self, questID) ApplyMinutes(self, questID) end,
+    EditBoxOnEnterPressed = function(self)
+        local popup = self:GetParent()
+        ApplyMinutes(popup, popup.data)
+        popup:Hide()
+    end,
+    EditBoxOnEscapePressed = function(self) self:GetParent():Hide() end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+local function AskMinutes(questID, title)
+    return function()
+        if not questID then return end
+        StaticPopup_Show("GOLDWQPLANNER_SET_MINUTES", tostring(title or questID), nil, questID)
+    end
+end
+
+-- Tooltip line describing the estimate's source and the Shift-click.
+local function TimeHint(questID, timeSource)
+    local man = questID and ns.db and ns.db.manualMinutes and ns.db.manualMinutes[questID]
+    if timeSource == "quest" then
+        return "Time: measured. Shift-click to set your own (used until measured)."
+    elseif timeSource == "manual" or man then
+        return string.format("Time: your estimate (%s min). Shift-click to change.", tostring(man))
+    end
+    return "Time: estimated from Options. Shift-click to set this quest's time."
+end
+
 StaticPopupDialogs["GOLDWQPLANNER_FORGET_ALT"] = {
     text = "Forget %s? Its saved quests and timings are deleted.",
     button1 = YES,
@@ -281,7 +340,11 @@ local function CreateColumnRow(parent)
     r.pin:Hide()
 
     r:SetScript("OnClick", function(self)
-        if self.onClick then self.onClick() end
+        if IsShiftKeyDown() and self.onShiftClick then
+            self.onShiftClick()
+        elseif self.onClick then
+            self.onClick()
+        end
     end)
     r:SetScript("OnEnter", function(self)
         if self.tip then
@@ -296,7 +359,7 @@ local function CreateColumnRow(parent)
 end
 
 local function ResetColumnRow(r)
-    r.onClick, r.tip = nil, nil
+    r.onClick, r.onShiftClick, r.tip = nil, nil, nil
     r.icon:Hide()
     r.icon:ClearAllPoints()
     r.icon:SetPoint("LEFT", r, "LEFT", 4, 0)
@@ -588,7 +651,9 @@ local function UpdatePlanRow(r, d)
                 uq.unlockNeed, tostring(uq.zone or "?"))
         end
         lines[#lines + 1] = table.concat(names, ", ")
+        lines[#lines + 1] = TimeHint(uq.questID, uq.alts[1] and uq.alts[1].timeSource)
         r.tip = { uq.title or "", table.concat(lines, "\n") }
+        r.onShiftClick = AskMinutes(uq.questID, uq.title)
         local id = uq.questID
         r.onClick = function()
             local e = GetExpandedUrgent()
@@ -716,6 +781,8 @@ local function UpdatePlanRow(r, d)
         else
             lines[#lines + 1] = "Waypoints can only be set while logged in on " .. step.charName .. "."
         end
+        lines[#lines + 1] = TimeHint(q.questID, q.timeSource)
+        r.onShiftClick = AskMinutes(q.questID, q.title)
         r.tip = { q.title, table.concat(lines, "\n") }
     end
 end
@@ -930,11 +997,22 @@ local function UpdateQuestRow(r, d)
     r.c3:SetText(ns.Planner.RewardText(q))
     r.c4:SetText(ns.FormatTimeLeft(q.expiresAt - now))
     local t = ns.db and ns.db.timing and ns.db.timing.quests and ns.db.timing.quests[d.id]
-    r.c5:SetText(FormatDuration(t and t.avg))
+    local man = ns.db and ns.db.manualMinutes and ns.db.manualMinutes[d.id]
+    if t and (t.n or 0) > 0 then
+        r.c5:SetText(FormatDuration(t.avg))
+    elseif man then
+        -- no measurement yet: show the user's own estimate
+        r.c5:SetText(man .. "m (you)")
+        SetColor(r.c5, COLOR_GOLD)
+    else
+        r.c5:SetText(FormatDuration(nil))
+    end
     r.c6:SetText(d.done .. "/" .. d.eligible)
     if d.urgent then
         SetColor(r.c1, COLOR_RED); SetColor(r.c4, COLOR_RED)
     end
+    r.tip = { q.title or ("Quest " .. d.id), TimeHint(d.id, (t and (t.n or 0) > 0) and "quest" or nil) }
+    r.onShiftClick = AskMinutes(d.id, q.title)
 end
 
 local function BuildQuestsPanel(parent)
@@ -1110,6 +1188,7 @@ end
 ---------------------------------------------------------------------------
 local NUMERIC_OPTIONS = {
     { "minutesPerQuest", "Minutes per quest" },
+    { "minutesPerQuestLong", "Minutes per long quest (elite, world boss, Special Assignment)" },
     { "minutesPerZoneTravel", "Minutes of travel per zone" },
     { "minutesPerLogin", "Minutes per alt login" },
     { "dailyBudgetMinutes", "Daily budget in minutes (0 = unlimited)" },
@@ -1172,7 +1251,7 @@ local function BuildOptionsPanel(parent)
         fs:SetPoint("LEFT", eb, "RIGHT", 10, 0)
         fs:SetText(label)
         edits[key] = eb
-        y = y - 26
+        y = y - 24
     end
 
     heading("Time estimates")
@@ -1195,7 +1274,7 @@ local function BuildOptionsPanel(parent)
         fs:SetPoint("LEFT", cb, "RIGHT", 4, 0)
         fs:SetText(label)
         checks[key] = cb
-        y = y - 24
+        y = y - 22
     end
 
     y = y - 6

@@ -13,6 +13,7 @@ local DEFAULT_SETTINGS = {
     includeLowLevel = false,
     minGold = 0,
     minutesPerQuest = 4,
+    minutesPerQuestLong = 10,  -- untimed elite / world boss / Special Assignment
     minutesPerZoneTravel = 3,
     minutesPerLogin = 2,
     dailyBudgetMinutes = 0,
@@ -440,22 +441,52 @@ end
 -- the previous quest. Returns minutes, source ("quest" | "average" |
 -- "setting"), gapMinutes (the walk part; Build drops it for the first quest
 -- of a zone, which is covered by the per-zone travel setting).
+-- Elite / world boss quests and Special Assignments usually take longer
+-- than a normal world quest.
+local function IsLongQuest(db, questID)
+    local q = questID and db and db.quests and db.quests[questID]
+    return q and (q.elite or q.special) and true or false
+end
+Planner.IsLongQuest = IsLongQuest
+
+-- Estimate, best source first:
+--   1. "quest"   - this quest's own measured time (scaled by the alt's speed)
+--   2. "manual"  - minutes the user set for this quest (db.manualMinutes)
+--   3. "setting" - minutesPerQuestLong for elite / boss / SA quests
+--   4. "average" - the overall measured average (mostly normal quests)
+--   5. "setting" - minutesPerQuest
 function Planner.QuestMinutes(db, charKey, questID, s)
     s = s or GetSettings(db)
     local T = db and db.timing
-    if not s.useMeasuredTimes or not T then return s.minutesPerQuest, "setting", 0 end
-    local qs = T.quests and T.quests[questID]
-    local base, src
+    local measured = s.useMeasuredTimes and T
+    local char = db and db.chars and db.chars[charKey]
+    local gap = (measured and T.gap and (T.gap.n or 0) >= MIN_SAMPLES and T.gap.avg) or DEFAULT_GAP
+
+    local qs = measured and T.quests and questID and T.quests[questID]
     if qs and (qs.n or 0) > 0 then
-        base, src = qs.avg, "quest"
-    elseif T.overall and (T.overall.n or 0) >= MIN_SAMPLES then
-        base, src = T.overall.avg, "average"
-    else
-        return s.minutesPerQuest, "setting", 0
+        return (qs.avg * SpeedFactor(char) + gap) / 60, "quest", gap / 60
     end
-    local char = db.chars and db.chars[charKey]
-    local gap = (T.gap and (T.gap.n or 0) >= MIN_SAMPLES and T.gap.avg) or DEFAULT_GAP
-    return (base * SpeedFactor(char) + gap) / 60, src, gap / 60
+    local man = questID and db and db.manualMinutes and db.manualMinutes[questID]
+    if type(man) == "number" and man > 0 then
+        return man, "manual", 0
+    end
+    if IsLongQuest(db, questID) then
+        return s.minutesPerQuestLong, "setting", 0
+    end
+    if measured and T.overall and (T.overall.n or 0) >= MIN_SAMPLES then
+        return (T.overall.avg * SpeedFactor(char) + gap) / 60, "average", gap / 60
+    end
+    return s.minutesPerQuest, "setting", 0
+end
+
+-- Sets (minutes > 0) or clears (nil / 0) the user's own estimate for a quest.
+function Planner.SetManualMinutes(db, questID, minutes)
+    db.manualMinutes = db.manualMinutes or {}
+    if type(minutes) == "number" and minutes > 0 then
+        db.manualMinutes[questID] = minutes
+    else
+        db.manualMinutes[questID] = nil
+    end
 end
 
 ---------------------------------------------------------------------------

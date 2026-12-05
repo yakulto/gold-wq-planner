@@ -628,6 +628,48 @@ do
     eq(only, 9, "single urgent quest share includes travel and login")
 end
 
+-- 14j. estimate priority: measured quest > manual > long-quest default >
+--      overall average > minutesPerQuest
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addQuest(db, 1, { gold = 100 })                -- normal
+    addQuest(db, 2, { gold = 100, elite = true })  -- world boss / elite
+    addQuest(db, 3, { gold = 0, special = true })  -- Special Assignment
+    local m, src = P.QuestMinutes(db, "A-R", 1)
+    eq(m, 4, "normal untimed quest: minutesPerQuest")
+    m, src = P.QuestMinutes(db, "A-R", 2)
+    eq(m, 10, "elite untimed quest: minutesPerQuestLong")
+    eq(src, "setting", "long default is a setting source (starred)")
+    eq((P.QuestMinutes(db, "A-R", 3)), 10, "Special Assignment untimed: long default")
+
+    P.SetManualMinutes(db, 1, 12)
+    m, src = P.QuestMinutes(db, "A-R", 1)
+    eq(m, 12, "manual minutes used")
+    eq(src, "manual", "manual source")
+    P.SetManualMinutes(db, 2, 25)
+    eq((P.QuestMinutes(db, "A-R", 2)), 25, "manual beats the long default")
+
+    -- a real measurement of the quest beats the manual value
+    P.RecordSample(db, "A-R", 1, 300)
+    m, src = P.QuestMinutes(db, "A-R", 1)
+    eq(src, "quest", "measured time beats manual")
+
+    -- overall average doesn't override the long default for elite quests
+    for i = 1, 3 do P.RecordSample(db, "A-R", 100 + i, 120) end
+    eq((P.QuestMinutes(db, "A-R", 3)), 10, "long default kept despite an overall average")
+
+    -- clearing
+    P.SetManualMinutes(db, 2, nil)
+    eq((P.QuestMinutes(db, "A-R", 2)), 10, "cleared manual -> long default again")
+    P.SetManualMinutes(db, 2, 0)
+    check(db.manualMinutes[2] == nil, "0 clears too")
+
+    -- manual still applies with measured times turned off
+    db.settings.useMeasuredTimes = false
+    eq((P.QuestMinutes(db, "A-R", 1)), 12, "manual applies with measured times off")
+end
+
 -- 14d. FormatMinutes
 eq(P.FormatMinutes(45), "45 min", "minutes under an hour")
 eq(P.FormatMinutes(1003), "16h 43m", "hours and minutes")
@@ -671,10 +713,11 @@ do
     eq(a.quests[#a.quests].questID, 1, "SA is last in A's run (despite expiring first)")
     eq(a.unlockExtra, 1, "A: 2 quests in run -> needs 1 more")
     eq(a.quests[#a.quests].unlockNeed, 1, "SA row carries unlockNeed")
-    eq(a.minutes, 4 * 4 + 3, "A: 2 quests + SA + 1 extra unlock quest at 4 min, + 3 travel")
+    -- SA is a "long" quest: 10 min untimed; the rest 4 min each
+    eq(a.minutes, 4 + 4 + 10 + 4 + 3, "A: 2 quests + SA (10) + 1 extra unlock quest, + 3 travel")
     -- B: quest 3 in the run + quest 2 done earlier = 2 -> still needs 1
     eq(b.unlockExtra, 1, "B: earlier completion counted -> needs 1 more")
-    eq(b.minutes, 3 * 4 + 3, "B: quest 3 + SA + 1 extra, + travel")
+    eq(b.minutes, 4 + 10 + 4 + 3, "B: quest 3 + SA (10) + 1 extra, + travel")
     -- once a third zone quest is done earlier, no extra is needed
     db.chars["B-R"].completed[4] = NOW + 40 * H
     addQuest(db, 4, { gold = 100, mapID = 20, zone = "SA Zone", hours = 40 })
