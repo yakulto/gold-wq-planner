@@ -22,6 +22,25 @@ local TAG = {
 }
 local SA_PREFIX = "Special Assignment"
 
+-- "Special Assignment: Wraith Wrath" -> "Wraith Wrath"
+local function ShortSATitle(title)
+    if type(title) ~= "string" then return nil end
+    return (title:gsub("^" .. SA_PREFIX .. ":%s*", ""))
+end
+
+-- Remember the quest ID of a real Special Assignment quest by its title
+-- (ns.db.saLearned[short] = { [questID] = true }), so completion checks
+-- work for assignments missing from the built-in table once any alt has
+-- unlocked one.
+local function LearnSAID(title, questID)
+    local short = ShortSATitle(title)
+    if not (short and type(questID) == "number" and questID > 0 and ns.db) then return end
+    ns.db.saLearned = ns.db.saLearned or {}
+    local t = ns.db.saLearned[short]
+    if not t then t = {}; ns.db.saLearned[short] = t end
+    t[questID] = true
+end
+
 local function Log(...)
     if ns.Log then ns.Log(...) end
 end
@@ -212,6 +231,7 @@ local function ProcessEntry(entry, now, mapID)
         q.worldBoss = flags.worldBoss or nil
         q.special = special or nil
         q.title = title or q.title or ("Quest " .. id)
+        if special then LearnSAID(q.title, id) end
         q.mapID = api.GetQuestZoneID(id) or entry.mapID or mapID
         q.wpMapID = mapID -- x/y are relative to the map we queried
         q.x, q.y = entry.x, entry.y
@@ -263,10 +283,21 @@ local SA_QUEST_IDS = {
 }
 Scanner.SA_QUEST_IDS = SA_QUEST_IDS
 
+-- Built-in IDs plus any learned from real quests seen in game.
 local function SAQuestIDs(title)
-    if type(title) ~= "string" then return nil end
-    local short = title:gsub("^" .. SA_PREFIX .. ":%s*", "")
-    return SA_QUEST_IDS[short]
+    local short = ShortSATitle(title)
+    if not short then return nil end
+    local out, have = {}, {}
+    for _, id in ipairs(SA_QUEST_IDS[short] or {}) do
+        out[#out + 1] = id; have[id] = true
+    end
+    local learned = ns.db and ns.db.saLearned and ns.db.saLearned[short]
+    for id in pairs(learned or {}) do
+        if not have[id] then out[#out + 1] = id end
+    end
+    if #out == 0 then return nil end
+    table.sort(out)
+    return out
 end
 Scanner.SAQuestIDs = SAQuestIDs
 
@@ -401,7 +432,8 @@ local function InferSpecialCompletions(char, seenKeys, poiMaps, seenTitles, allo
     for key, q in pairs(ns.db.quests) do
         -- direct check first: any known quest ID for it flagged completed
         if q.poi and q.special and not char.completed[key] then
-            for _, id in ipairs(q.saQuestIDs or SAQuestIDs(q.title) or {}) do
+            -- always the current list: it grows as IDs are learned
+            for _, id in ipairs(SAQuestIDs(q.title) or {}) do
                 if api.IsCompleted(id) then
                     char.completed[key] = q.expiresAt
                     Log("SA %s (%s): quest %d completed on this character", tostring(q.title), tostring(key), id)

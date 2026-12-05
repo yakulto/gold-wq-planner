@@ -283,6 +283,25 @@ do
     db.quests[-9001] = nil
 end
 
+-- 7j. a real Special Assignment quest teaches its quest ID by title, so
+--     completion checks work for assignments missing from the built-in table
+do
+    current = "Learn-R"
+    world.onMap[MAP] = { 1, 2, 61 }
+    world.money[61] = 0
+    world.title[61] = "Special Assignment: Agents of the Shield"
+    world.tag[61] = { worldQuestType = 17 }
+    Scan("test")
+    local learned = db.saLearned and db.saLearned["Agents of the Shield"]
+    check(learned and learned[61], "quest ID learned by title")
+    local ids = ns.Scanner.SAQuestIDs("Special Assignment: Agents of the Shield")
+    check(ids and ids[1] == 61, "learned ID returned for that title")
+    local known = ns.Scanner.SAQuestIDs("Special Assignment: Wraith Wrath")
+    check(known and #known == 2, "built-in IDs still returned")
+    world.onMap[MAP] = { 1, 2 }
+    world.title[61], world.tag[61], world.money[61] = nil, nil, nil
+end
+
 -- 7e. parsing the map tooltip's widget texts (as seen in 12.1.7)
 local PD, PU = ns.Scanner.ParseDuration, ns.Scanner.ParseUnlockNeed
 check(PD("Time Left: 6 |4Day:Days; 19 |4Hour:Hours;") == 6 * 86400 + 19 * 3600, "parse days+hours")

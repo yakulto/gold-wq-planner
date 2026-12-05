@@ -291,6 +291,13 @@ function ns.Prune(now)
     -- grace period: re-scans can shift a quest's expiry by about a minute
     for _, c in pairs(db.chars) do
         if type(c) == "table" then
+            -- unlock counts for Special Assignments that are gone (expired /
+            -- rotated out of the stored quests)
+            if type(c.saNeed) == "table" then
+                for key in pairs(c.saNeed) do
+                    if not db.quests[key] then c.saNeed[key] = nil end
+                end
+            end
             for _, field in ipairs({ "completed", "locked" }) do
                 local t = c[field]
                 if type(t) == "table" then
