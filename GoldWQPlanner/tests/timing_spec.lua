@@ -148,6 +148,24 @@ local expected = 200 - zoneAvg
 -- moving average over two samples (90 and 200 - zoneAvg)
 check(near(T().login.avg, 90 + (expected - 90) / 2), "login sample minus the zone-travel average")
 
+-- 8e. non-gold Midnight world quests (not in db.quests) are timed too;
+--     pet battles / non-Midnight quests (IsTimeable false) are not
+ns.Scanner = {
+    IsTimeable = function(id) return id == 50 or id == 52 end,
+    ZoneKeyOf = function(id) return id == 52 and "Elsewhere" or "Zone300" end,
+}
+ns.db.quests[24].zoneKey = "Zone300"
+clock = 10000; enter(50)
+clock = 10120; turnIn(50)
+check(near(avg(50), 120), "non-gold world quest timed (120s)")
+clock = 10130; enter(51)
+clock = 10200; turnIn(51)
+check(avg(51) == nil, "untimeable quest (pet battle / not Midnight) ignored")
+clock = 10260; enter(52)                -- other zone: zone travel from quest 51's turn-in
+local zn = T().zone.n
+clock = 10360; turnIn(52)
+check(T().zone.n == zn + 1, "non-gold quest's zone from Scanner.ZoneKeyOf")
+
 -- 9. Reset wipes everything
 ns.db.chars["A-R"].timing = { n = 3, ratio = 1 }
 ns.Timing.Reset()

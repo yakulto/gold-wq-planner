@@ -579,6 +579,26 @@ function Planner.TravelMinutes(db, s)
     return s.minutesPerZoneTravel, false
 end
 
+-- How far each measured average is from being used: a list of
+-- { key, label, n = samples so far, left = samples still needed (0 = in use) }.
+function Planner.TimingProgress(db)
+    local T = db and db.timing or {}
+    local out = {}
+    local function add(key, label, stat)
+        local n = (stat and stat.n) or 0
+        out[#out + 1] = { key = key, label = label, n = n, left = math.max(0, MIN_SAMPLES - n) }
+    end
+    add("overall", "quest average", T.overall)
+    add("gap", "walk between quests", T.gap)
+    add("zone", "zone travel", T.zone)
+    add("login", "login", T.login)
+    local timed = 0
+    for _, q in pairs(T.quests or {}) do
+        if (q.n or 0) > 0 then timed = timed + 1 end
+    end
+    return out, timed
+end
+
 function Planner.LoginMinutes(db, s)
     s = s or GetSettings(db)
     local l = s.useMeasuredTimes and db and db.timing and db.timing.login

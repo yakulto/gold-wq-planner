@@ -1008,5 +1008,18 @@ do
     eq(byAlt["B-R"].quests[#byAlt["B-R"].quests].unlockNeed, nil, "no unlock note when covered")
 end
 
+-- TimingProgress: samples so far and how many more each average needs
+do
+    local db = { timing = { overall = { n = 2, avg = 100 }, gap = { n = 5, avg = 40 },
+                            quests = { [1] = { n = 2, avg = 100 }, [2] = { n = 0 } } } }
+    local list, timed = P.TimingProgress(db)
+    check(list[1].key == "overall" and list[1].n == 2 and list[1].left == 1, "progress: overall 2, 1 more")
+    check(list[2].key == "gap" and list[2].left == 0, "progress: gap in use")
+    check(list[3].n == 0 and list[3].left == 3 and list[4].left == 3, "progress: zone/login none yet")
+    check(timed == 1, "progress: 1 quest timed")
+    local empty = P.TimingProgress({})
+    check(#empty == 4 and empty[1].left == 3, "progress: empty db")
+end
+
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

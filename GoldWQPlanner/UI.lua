@@ -1087,6 +1087,14 @@ local function BuildPlanPanel(parent)
 
         self.legend:ClearAllPoints()
         self.legend:SetPoint("TOPLEFT", p, "TOPLEFT", 4, y)
+        if starred then
+            local list = ns.Planner.TimingProgress(ns.db)
+            local left = list[1].left -- the overall quest average
+            self.legend:SetText(left > 0
+                and string.format("* estimated from Options (not yet timed; %d more timed quest%s for an average)",
+                    left, left == 1 and "" or "s")
+                or "* estimated from Options (not yet timed)")
+        end
         self.legend:SetShown(starred)
         if starred then y = y - 14 end
 
@@ -1489,10 +1497,27 @@ local function BuildOptionsPanel(parent)
     rbtn:SetPoint("TOPLEFT", p, "TOPLEFT", 12, y - 42)
     rbtn:SetText("Reset measured times")
     rbtn:SetScript("OnClick", function() StaticPopup_Show("GOLDWQPLANNER_RESET_TIMES") end)
+    -- timed completions so far, and how many more each average needs
+    local prog = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    prog:SetPoint("LEFT", rbtn, "RIGHT", 10, 0)
+    prog:SetPoint("RIGHT", p, "RIGHT", -26, 0)
+    prog:SetJustifyH("LEFT")
+    prog:SetWordWrap(true)
 
     function p:Refresh()
         local s = ns.Planner.GetSettings(ns.db)
         mcb:SetChecked(s.useMeasuredTimes ~= false)
+        local list, timed = ns.Planner.TimingProgress(ns.db)
+        local parts = {}
+        for _, e in ipairs(list) do
+            if e.left == 0 then
+                parts[#parts + 1] = string.format("|cff66dd66%s %d (in use)|r", e.label, e.n)
+            else
+                parts[#parts + 1] = string.format("%s %d, |cffffcc44%d more|r", e.label, e.n, e.left)
+            end
+        end
+        prog:SetText(string.format("Timed: %d quest%s. ", timed, timed == 1 and "" or "s")
+            .. table.concat(parts, " · "))
         for key, eb in pairs(edits) do
             if not eb:HasFocus() then eb:SetText(tostring(s[key])) end
         end

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **Every Midnight world quest is timed**, not just gold ones (pet battles and profession quests excluded), so measured estimates replace the Options values much sooner, and time spent on non-gold quests no longer counts as travel.
+
+### Added
+- **Timing progress** on the Options tab: timed quests so far and how many more each average needs; the Plan's `*` legend says how many more the quest average needs.
+
 ## 0.2.0 — 2026-12-05
 
 ### Added

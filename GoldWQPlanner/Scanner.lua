@@ -186,6 +186,25 @@ local function Classify(entry, info)
     }
 end
 
+-- Timing.lua times every Midnight world quest, gold or not (more samples for
+-- the averages; rewards rotate, so today's resource quest may be gold next
+-- week). Pet battles and profession quests take a different kind of time.
+function Scanner.IsTimeable(questID)
+    if not questID or not api.IsWorldQuest(questID) then return false end
+    local mapID = api.GetQuestZoneID(questID)
+    if not mapID or MapOrigin(mapID) ~= "midnight" then return false end
+    local f = Classify({}, api.GetTagInfo(questID))
+    return not (f.petBattle or f.profession)
+end
+
+-- The zone key (top-level zone name, as SetZone) for any quest.
+function Scanner.ZoneKeyOf(questID)
+    local mapID = questID and api.GetQuestZoneID(questID)
+    if not mapID then return nil end
+    local _, name = TopZone(mapID)
+    return name or api.GetMapName(mapID) or mapID
+end
+
 -- Special Assignment check: Capstone tag, or the "Special Assignment" title.
 -- Returns special (bool), flags, title.
 local function Inspect(entry)

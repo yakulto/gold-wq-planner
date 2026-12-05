@@ -83,7 +83,7 @@ Special Assignments (Capstone world quests, title "Special Assignment: ...") are
 
 ## Measured quest times
 
-The addon times every gold world quest you do, on every alt: from entering the quest area to turning it in, pausing while you are outside the area. It also measures the gap between finishing one quest and starting the next (travel).
+The addon times every Midnight world quest you do (gold or not; pet battles and profession quests excluded), on every alt: from entering the quest area to turning it in, pausing while you are outside the area. It also measures the gap between finishing one quest and starting the next (travel).
 
 - Each quest keeps its own moving average (account-wide), weighted towards your last ~10 runs.
 - Each alt gets a speed factor (shown on the Alts tab, e.g. `0.8x` faster, `1.4x` slower) after 3 timed quests, so undergeared alts are planned with longer times.
@@ -95,6 +95,8 @@ The addon times every gold world quest you do, on every alt: from entering the q
 - **Zone travel** is measured too: from your last turn-in in one zone to starting a quest in another (portals and loading screens included, up to 15 min). After 3 samples it replaces **Minutes of travel per zone**.
 - **Login time** is measured from entering the world after a real login (not `/reload`) to starting your first quest, minus your average zone travel. After 3 samples it replaces **Minutes per alt login**.
 - The Options tab shows "(measured: …, used instead)" next to those two settings once their measurements are in use.
+- Next to **Reset measured times**, the Options tab counts the timed quests so far and how many more samples each average (quest average, walk between quests, zone travel, login) needs before it replaces the Options value. The Plan's `*` legend says how many more timed quests the quest average needs.
+- Non-gold quests count because rewards rotate (a quest timed today for resources already has a time when it gives gold) and because time spent on them is no longer counted as travel between gold quests.
 - Turn it off or reset it on the Options tab.
 
 ## Faction / renown locked quests

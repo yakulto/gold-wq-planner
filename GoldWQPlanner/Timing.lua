@@ -1,8 +1,11 @@
 -- Timing.lua
--- Measures how long each alt takes to do a gold world quest: time spent inside
+-- Measures how long each alt takes to do a world quest: time spent inside
 -- the quest area (C_TaskQuest.IsActive) until turn-in, pausing outside it.
 -- When several quests are active at once, elapsed time is split between them,
 -- so stacking overlapping quests doesn't make an alt look slow.
+-- Every Midnight world quest picked up is timed, not just the gold ones
+-- (Scanner.IsTimeable: no pet battles or profession quests), so averages
+-- fill faster and travel isn't inflated by non-gold quests done in between.
 -- Also measures travel, recorded only when the next quest is completed
 -- (fly-throughs don't count):
 --   gap        last turn-in -> next quest start, same zone
@@ -26,12 +29,14 @@ local lastTurnInZone = nil -- that quest's zone (mapID)
 local loginAt = nil     -- GetTime() of entering the world after a login,
                         -- until the first quest starts
 local lastCredit = nil  -- GetTime() of the last time slice handed out
+local extra = {}        -- non-gold world quests picked up this session
 
 -- The quest's zone (top level: Slayer's Rise counts as Voidstorm), so moving
 -- between sub-areas of one zone isn't timed as zone-to-zone travel.
 local function ZoneOf(id)
     local q = ns.db and ns.db.quests and ns.db.quests[id]
-    return q and (q.zoneKey or q.zone or q.mapID) or nil
+    if q then return q.zoneKey or q.zone or q.mapID end
+    return ns.Scanner and ns.Scanner.ZoneKeyOf and ns.Scanner.ZoneKeyOf(id) or nil
 end
 
 -- Hand the time since the last call to the running quests, split evenly.
@@ -89,6 +94,9 @@ local function Sync()
     Credit(now)
     local quests = ns.db.quests or {}
     for id in pairs(quests) do Update(id, api.IsTaskActive(id), now) end
+    for id in pairs(extra) do
+        if not quests[id] and not track[id] then Update(id, api.IsTaskActive(id), now) end
+    end
     -- tracked quests that left the DB (pruned / reset) must still pause
     for id in pairs(track) do
         if not quests[id] then Update(id, api.IsTaskActive(id), now) end
@@ -100,6 +108,7 @@ local function OnTurnedIn(questID)
     local now = GetTime()
     Credit(now)
     finished[questID] = true
+    extra[questID] = nil
     local t = track[questID]
     track[questID] = nil
     lastTurnIn = now
@@ -163,6 +172,10 @@ f:SetScript("OnEvent", function(_, event, arg1, arg2)
             local id = arg2 or arg1
             if id then
                 accepted[id] = true
+                if not (ns.db.quests and ns.db.quests[id]) and ns.Scanner
+                    and ns.Scanner.IsTimeable and ns.Scanner.IsTimeable(id) then
+                    extra[id] = true
+                end
                 -- a log update may have seen it active a moment before this event
                 local t = track[id]
                 if t and t.tainted and t.acc < 5 then t.tainted = false end
