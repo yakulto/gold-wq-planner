@@ -12,6 +12,7 @@
 - **Every Midnight world quest is timed**, not just gold ones (pet battles and profession quests excluded), so measured estimates replace the Options values much sooner, and time spent on non-gold quests no longer counts as travel.
 
 ### Added
+- **Switch alert**: when this character is done with its urgent quests but other alts still have some, a chat + on-screen raid warning + sound says who to switch to, how much urgent work is left and when the first quest expires (repeats every 10 min; `/gwq switch`). When a character has nothing left, it says who's next.
 - **Hide / Show a quest** on the Quests tab: hidden quests leave the plan on every alt and don't count toward Special Assignment unlocks in the plan; they stay listed, greyed out, to unhide.
 - **Quest timer window**: live timer while a world quest is being timed, its usual time, paused / not-timed states and the result at turn-in (`/gwq timer`, Options). New file: restart the game once.
 - **Quests tab timing**: Avg time shows the number of timed runs, or the estimate in grey for untimed quests; hover a row for its timing data (fastest, slowest, last run, planned time for this character), click to print it to chat.

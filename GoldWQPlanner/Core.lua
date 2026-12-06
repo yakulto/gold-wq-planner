@@ -449,6 +449,76 @@ ns:RegisterCallback("LOGIN", function()
 end)
 
 ---------------------------------------------------------------------------
+-- Switch alert: when this character has no urgent (Step 0) quests left but
+-- other alts do, say so loudly (chat, on-screen, sound) and repeat every
+-- 10 min while you stay; when it has nothing left at all, say who's next
+-- (once). Checked after plan updates (turn-ins) and every minute.
+---------------------------------------------------------------------------
+local SWITCH_REPEAT = 600
+local switchKey, switchAt = nil, 0
+local switchReady = false -- not before the login reminder has run
+
+local function SwitchCheck()
+    if not (switchReady and ns.db and ns.charKey and ns.Planner) then return end
+    if not ns.Planner.GetSettings(ns.db).switchAlert then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    local now = ns.now()
+    local a = ns.Planner.SwitchAdvice(ns.GetPlan(), ns.charKey, now)
+    if not a then switchKey = nil; return end
+    local key = a.kind .. "|" .. tostring(a.nextKey) .. "|" .. tostring(a.quests)
+    local repeatDue = a.kind == "urgent" and (now - switchAt) >= SWITCH_REPEAT
+    if key == switchKey and not repeatDue then return end
+    switchKey, switchAt = key, now
+    local msg
+    if a.kind == "urgent" then
+        msg = string.format("Switch to %s now: %d urgent %s on %d %s, first expires in %s (~%s of urgent work left).",
+            tostring(a.nextName), a.quests, a.quests == 1 and "quest" or "quests",
+            a.alts, a.alts == 1 and "alt" or "alts", ns.FormatTimeLeft(a.expiresIn),
+            ns.Planner.FormatMinutes(a.minutes))
+        if a.tight then msg = msg .. " Running out of time!" end
+    else
+        msg = string.format("Done here. Log in %s next (%d %s, %s).", tostring(a.nextName),
+            a.quests or 0, (a.quests or 0) == 1 and "quest" or "quests", ns.Planner.GoldText(a.gold or 0))
+    end
+    ns.print((a.kind == "urgent" and "|cffff5050" or "|cff66dd66") .. msg .. "|r")
+    if a.kind == "urgent" then
+        if RaidNotice_AddMessage and RaidWarningFrame and ChatTypeInfo and ChatTypeInfo["RAID_WARNING"] then
+            pcall(RaidNotice_AddMessage, RaidWarningFrame, "Gold WQ: " .. msg, ChatTypeInfo["RAID_WARNING"])
+        elseif UIErrorsFrame and UIErrorsFrame.AddMessage then
+            pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, "Gold WQ: " .. msg, 1, 0.31, 0.31)
+        end
+        if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then
+            pcall(PlaySound, SOUNDKIT.RAID_WARNING)
+        end
+    elseif UIErrorsFrame and UIErrorsFrame.AddMessage then
+        pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, "Gold WQ: " .. msg, 0.4, 0.87, 0.4)
+    end
+end
+ns.SwitchCheck = SwitchCheck
+
+ns:RegisterCallback("LOGIN", function()
+    if not (C_Timer and C_Timer.After) then return end
+    C_Timer.After(ALERT_DELAY + 5, function()
+        -- the login reminder already named the next alt when this one has
+        -- nothing left; don't repeat that, but do raise the urgent case
+        local a = ns.db and ns.charKey and ns.Planner.SwitchAdvice(ns.GetPlan(), ns.charKey, ns.now())
+        if a and a.kind == "done" then
+            switchKey = a.kind .. "|" .. tostring(a.nextKey) .. "|" .. tostring(a.quests)
+        end
+        switchReady = true
+        SwitchCheck()
+        if C_Timer.NewTicker then C_Timer.NewTicker(60, SwitchCheck) end
+    end)
+end)
+-- after a turn-in the plan changes: check shortly after (scans settle)
+local switchPending = false
+ns:RegisterCallback("DATA_UPDATED", function()
+    if not switchReady or switchPending or not (C_Timer and C_Timer.After) then return end
+    switchPending = true
+    C_Timer.After(2, function() switchPending = false; SwitchCheck() end)
+end)
+
+---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
 local frame = CreateFrame("Frame")
@@ -553,6 +623,12 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
             ns.print("Login reminder for urgent quests: " .. (s.loginAlert and "on" or "off") .. ".")
             if s.loginAlert then LoginAlert() end
         end
+    elseif cmd == "switch" then
+        local s = ns.db and ns.db.settings
+        if s then
+            s.switchAlert = not ns.Planner.GetSettings(ns.db).switchAlert
+            ns.print("Switch-alt alert: " .. (s.switchAlert and "on" or "off") .. ".")
+        end
     elseif cmd == "timer" then
         if ns.Timer then ns.Timer.Toggle() end
     elseif cmd == "log" then
@@ -570,6 +646,7 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
         print("  /gwq alert - turn the login reminder for urgent quests on/off")
         print("  /gwq warn <minutes> - warn when this character's quests expire within that (0 = off)")
         print("  /gwq timer - turn the quest timer window on/off")
+        print("  /gwq switch - turn the switch-alt alert on/off")
         print("  /gwq help - this list")
     end
 end

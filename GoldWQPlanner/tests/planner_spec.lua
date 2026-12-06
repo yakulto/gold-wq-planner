@@ -1086,5 +1086,40 @@ do
     check(not adviceHas(plan, "hidden by you"), "no tip once nothing is hidden")
 end
 
+-- SwitchAdvice: when to tell the player to switch alts
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addChar(db, "B-R", { level = 90 })
+    addQuest(db, 1, { gold = 500, hours = 3, zone = "Z1" })    -- urgent
+    addQuest(db, 2, { gold = 100, hours = 40, zone = "Z1" })   -- normal
+    -- both alts still have the urgent quest: A is not told to switch
+    local plan = P.Build(db, NOW)
+    eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "A has urgent work: no switch")
+    -- A did the urgent quest; B still needs it: switch to B (A still has quest 2)
+    db.chars["A-R"].completed[1] = NOW + 3 * H
+    plan = P.Build(db, NOW)
+    local a = P.SwitchAdvice(plan, "A-R", NOW)
+    check(a and a.kind == "urgent" and a.nextKey == "B-R", "A done with Step 0, B has urgent: switch to B")
+    eq(a and a.quests, 1, "1 urgent quest left on other alts")
+    eq(a and a.alts, 1, "on 1 alt")
+    check(a and math.abs(a.expiresIn - 3 * H) < 1, "first expiry in 3h")
+    check(a and not a.tight, "plenty of time: not tight")
+    -- tight: urgent work barely fits before expiry
+    db.quests[1].expiresAt = NOW + 10 * 60
+    plan = P.Build(db, NOW)
+    a = P.SwitchAdvice(plan, "A-R", NOW)
+    check(a and a.tight, "10 min left for ~9+ min of work: tight")
+    -- B finished everything urgent too, A has nothing left: done -> next alt
+    db.quests[1].expiresAt = NOW + 3 * H
+    db.chars["B-R"].completed[1] = NOW + 3 * H
+    db.chars["A-R"].completed[2] = NOW + 40 * H
+    plan = P.Build(db, NOW)
+    a = P.SwitchAdvice(plan, "A-R", NOW)
+    check(a and a.kind == "done" and a.nextKey == "B-R", "A has nothing left: log in B next")
+    -- B still has work of its own: B isn't told anything
+    eq(P.SwitchAdvice(plan, "B-R", NOW), nil, "B has work left: no advice")
+end
+
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

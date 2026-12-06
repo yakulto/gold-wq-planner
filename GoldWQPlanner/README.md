@@ -23,6 +23,7 @@ Copy the `GoldWQPlanner` folder into `World of Warcraft\_retail_\Interface\AddOn
 | `/gwq log` | Show the debug log in a copyable window (`/gwq log clear` empties it) |
 | `/gwq warn <minutes>` | Warn (chat, on-screen, sound) when one of this character's planned quests expires within that many minutes (default 30; `0` = off) |
 | `/gwq timer` | Turn the quest timer window on/off |
+| `/gwq switch` | Turn the switch-alt alert on/off (on by default) |
 | `/gwq alert` | Turn the login reminder on/off: about 20 seconds after you log in, chat lists this character's urgent (Step 0) quests (on by default) |
 | `/gwq help` | List commands |
 
@@ -54,6 +55,8 @@ An alt shows "No WQs seen (tick to add)" on the Alts tab until a scan on it sees
 At the top right of the window, **Scan now** rescans (same as `/gwq scan`), and the **padlock** locks the window: while locked, Esc and other panels don't close it, it can't be dragged, and it reopens after `/reload` or login if it was open. Click the padlock again to unlock.
 
 **Display modes**: the **Full / Mini / Micro** buttons next to Scan now switch between the full window, a compact 320x320 window (this character's remaining quests in route order, click for a waypoint, Shift-click to set a time) and a one-line bar (`WQ 5 left · 4,045g · Next: Pandoh`, red `!` when this character has Step 0 work; hover for the next quests; left-click switches to Mini, right-click to Full — click "Micro" there to bring the bar back; Shift-click instead for a quick look that keeps the bar and stays in Micro mode; close it with the same Shift-click, Esc, the ✕, `/gwq`, or "Micro" in its toggle). `/gwq` opens or closes the current mode. Each mode remembers its own position; the padlock applies to all (the Micro bar is never closed by Esc and reopens after `/reload` even when unlocked).
+
+**Switch alert**: when the character you're on has no urgent (Step 0) quests left but other alts do, the addon tells you to switch, in chat and as an on-screen raid-warning message with a sound: who to log in, how many urgent quests on how many alts, when the first expires and how much urgent work is left ("Running out of time!" when it barely fits). It repeats every 10 minutes while you stay on that character. When a character has nothing left at all, it says once who to log in next. `/gwq switch` turns it off.
 
 **Next login**: the Plan tab, tooltips and a login chat message say which alt to log in next (the first other alt in plan order); when the current character has nothing left, the login message names it.
 

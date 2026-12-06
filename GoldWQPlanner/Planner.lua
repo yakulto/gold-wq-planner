@@ -29,6 +29,7 @@ local DEFAULT_SETTINGS = {
     includeSpecialAssignments = true, -- weekly-cache WQs, planned even without gold
     loginAlert = true,         -- chat reminder of this alt's urgent quests at login
     showTimer = true,          -- pop-out window while a quest is being timed
+    switchAlert = true,        -- tell you to switch alts when this one is done (urgent first)
 }
 Planner.DEFAULT_SETTINGS = DEFAULT_SETTINGS
 
@@ -264,6 +265,50 @@ function Planner.UrgentFor(plan, charKey)
     end
     table.sort(out, function(a, b) return (a.expiresAt or 0) < (b.expiresAt or 0) end)
     return out
+end
+
+-- Should the player switch characters now? nil, or:
+--   { kind = "urgent", nextKey, nextName, alts, quests, minutes, expiresIn, tight }
+--     this character has no Step 0 work left but other alts do (minutes =
+--     their urgent work incl. logins; tight = that barely fits before the
+--     first of those quests expires)
+--   { kind = "done", nextKey, nextName, quests, gold }
+--     nothing left here at all (within budget): who to log in next
+function Planner.SwitchAdvice(plan, charKey, now)
+    if #Planner.UrgentFor(plan, charKey) > 0 then return nil end
+    local alts, quests, minutes, firstExp, first = 0, 0, 0, nil, nil
+    for _, step in ipairs((plan and plan.urgent and plan.urgent.steps) or {}) do
+        if step.charKey ~= charKey then
+            local n = 0
+            for _, b in ipairs(step.bundles or {}) do
+                if not b.later then
+                    for _, q in ipairs(b.quests or {}) do
+                        n = n + 1
+                        if q.expiresAt and (not firstExp or q.expiresAt < firstExp) then firstExp = q.expiresAt end
+                    end
+                end
+            end
+            if n > 0 then
+                alts, quests = alts + 1, quests + n
+                minutes = minutes + (step.minutes or 0)
+                first = first or step
+            end
+        end
+    end
+    if first then
+        local left = (firstExp or now) - now
+        return {
+            kind = "urgent", nextKey = first.charKey, nextName = first.charName,
+            alts = alts, quests = quests, minutes = minutes, expiresIn = left,
+            tight = minutes * 60 >= left * 0.75,
+        }
+    end
+    local cur, nxt = Planner.NextLogin(plan, charKey)
+    if not cur and nxt and Planner.LaterCount(plan, charKey) == 0 then
+        return { kind = "done", nextKey = nxt.charKey, nextName = nxt.charName,
+                 quests = nxt.quests, gold = nxt.gold }
+    end
+    return nil
 end
 
 -- Minutes -> "45 min" or "16h 43m" (no leading "~").
