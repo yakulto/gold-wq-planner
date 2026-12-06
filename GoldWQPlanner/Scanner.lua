@@ -487,7 +487,10 @@ local function UpdateHere()
     if not ns.db then return false end
     local m = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     local zone
-    if m and MapOrigin(m) == "midnight" then
+    -- Not while resting (city or inn): Silvermoon is a child of Eversong
+    -- Woods, so a trip to the hub would put Eversong first every time.
+    local resting = IsResting and IsResting()
+    if m and not resting and MapOrigin(m) == "midnight" then
         local _, name = TopZone(m)
         zone = name
     end
@@ -497,6 +500,7 @@ local function UpdateHere()
     else
         ns.db.here = nil
     end
+    if not old and not zone then return false end
     return (old and old.zoneKey) ~= zone or (old and old.charKey) ~= ns.charKey
 end
 Scanner.UpdateHere = UpdateHere
@@ -956,6 +960,7 @@ f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:RegisterEvent("QUEST_LOG_UPDATE")
 f:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+f:RegisterEvent("PLAYER_UPDATE_RESTING")
 f:RegisterEvent("QUEST_TURNED_IN")
 f:RegisterEvent("QUEST_DATA_LOAD_RESULT")
 f:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -971,6 +976,10 @@ f:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         Schedule(5, "login")
     elseif event == "QUEST_LOG_UPDATE" then
         Throttled("quest log")
+    elseif event == "PLAYER_UPDATE_RESTING" then
+        -- entering / leaving a city or inn changes "(you're here)"
+        local ok, changed = pcall(UpdateHere)
+        if ok and changed then ns:Fire("DATA_UPDATED") end
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         -- the plan puts the zone you're in first: update it right away
         local ok, changed = pcall(UpdateHere)

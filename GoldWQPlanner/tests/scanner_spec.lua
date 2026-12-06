@@ -262,6 +262,34 @@ do
     C_Map = nil
 end
 
+-- 7h2. "(you're here)": the zone you stand in, but not while resting
+--      (Silvermoon is a child of Eversong Woods)
+do
+    local maps = {
+        [13001] = { name = "Silvermoon City", parentMapID = 13002, mapType = 3 },
+        [13002] = { name = "Eversong Woods", parentMapID = 2537, mapType = 3 },
+        [2537] = { name = "Quel'Thalas", parentMapID = 13, mapType = 2 },
+    }
+    local here = 13001
+    C_Map = { GetMapInfo = function(id) return maps[id] end,
+              GetBestMapForUnit = function() return here end }
+    local oldKey = ns.charKey
+    ns.charKey = "Here-R"
+    db.here = nil
+    local resting = true
+    IsResting = function() return resting end
+    ns.Scanner.UpdateHere()
+    check(db.here == nil, "resting in Silvermoon: no (you're here)")
+    check(ns.Scanner.UpdateHere() == false, "no change reported while nothing changes")
+    resting = false
+    check(ns.Scanner.UpdateHere() == true, "leaving the rest area reports a change")
+    check(db.here and db.here.zoneKey == "Eversong Woods", "not resting: Eversong Woods is here")
+    resting = true
+    check(ns.Scanner.UpdateHere() == true and db.here == nil, "resting again clears it")
+    IsResting, C_Map = nil, nil
+    db.here, ns.charKey = nil, oldKey
+end
+
 -- 7i. turning in a world quest lowers that zone's Special Assignment count
 --     right away (world bosses don't count), then a rescan confirms
 do
