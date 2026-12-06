@@ -325,6 +325,8 @@ function Planner.RewardText(q)
         if (q.gold or 0) > 0 then return GoldText(q.gold) .. " + cache" end
         return "cache"
     end
+    -- only a low-level alt gets gold from it (Quests tab)
+    if q and q.lowGold and (q.gold or 0) == 0 then return "low-level" end
     return GoldText(q and q.gold)
 end
 
@@ -437,7 +439,7 @@ function Planner.Candidates(db, now, s, includeHidden)
         local gold = type(q) == "table" and (q.gold or 0) or 0
         if type(q) == "table"
             and (q.expiresAt or 0) > now
-            and (q.special or (gold > 0 and gold >= minCopper))
+            and (q.special or (gold > 0 and gold >= minCopper) or q.lowGold)
             and not Filtered(q, s)
             and (includeHidden or not IsHidden(db, id, q)) then
             q.gold = gold
@@ -493,15 +495,37 @@ local function IsDone(char, questID)
     return IsCompleted(char, questID) or IsLocked(char, questID)
 end
 
+-- What this quest pays this alt (copper), or nil if it isn't a gold quest
+-- for it. Max-level alts all get the shared (max-level) gold. Rewards
+-- differ below max level, so a low-level alt uses what its own scan saw
+-- (char.rewards); a quest it hasn't scanned isn't planned for it.
+-- Special Assignments are planned for their cache either way.
+function Planner.GoldFor(char, id, q, minCopper)
+    minCopper = minCopper or 0
+    if IsMax(char) then
+        if q.special then return q.gold or 0 end
+        local g = q.gold or 0
+        if g > 0 and g >= minCopper then return g end
+        return nil
+    end
+    local own = char.rewards and char.rewards[id]
+    if q.special then return own or 0 end
+    if own and own > 0 and own >= minCopper then return own end
+    return nil
+end
+local GoldFor = Planner.GoldFor
+
 -- Gold (copper) and quest count a single character could still earn,
 -- regardless of whether it is eligible for the plan.
 function Planner.Remaining(db, now, charKey)
     local char = db and db.chars and db.chars[charKey]
     if not char then return 0, 0 end
+    local minCopper = (GetSettings(db).minGold or 0) * 10000
     local gold, n = 0, 0
     for _, c in ipairs(Planner.Candidates(db, now)) do
-        if not IsDone(char, c.id) then
-            gold = gold + c.q.gold
+        local g = GoldFor(char, c.id, c.q, minCopper)
+        if g and not IsDone(char, c.id) then
+            gold = gold + g
             n = n + 1
         end
     end
@@ -833,10 +857,13 @@ function Planner.Build(db, now)
         and (now - (here.at or 0)) < 1800 then
         hereChar, hereKey = here.charKey, here.zoneKey
     end
+    local minCopper = (s.minGold or 0) * 10000
     for _, alt in ipairs(alts) do
         local byZone = {}
         for _, c in ipairs(cands) do
-            if not IsDone(alt.char, c.id) then
+            -- this alt's reward (low-level alts: their own scan's)
+            local gold = GoldFor(alt.char, c.id, c.q, minCopper)
+            if gold and not IsDone(alt.char, c.id) then
                 local q = c.q
                 local zk = ZoneKeyOf(q)
                 local urgent = (q.expiresAt - now) <= urgentSecs
@@ -868,7 +895,7 @@ function Planner.Build(db, now)
                 local mins, src, gapMins = Planner.QuestMinutes(db, alt.key, c.id, s)
                 if q.special then
                     b.special = true
-                    if not urgent then b.specialGold = (b.specialGold or 0) + q.gold end
+                    if not urgent then b.specialGold = (b.specialGold or 0) + gold end
                 end
                 b.quests[#b.quests + 1] = {
                     special = q.special,
@@ -877,7 +904,7 @@ function Planner.Build(db, now)
                     timeSource = src,
                     questID = c.id,
                     title = q.title or ("Quest " .. tostring(c.id)),
-                    gold = q.gold,
+                    gold = gold,
                     expiresAt = q.expiresAt,
                     urgent = urgent,
                     mapID = q.wpMapID or q.mapID,
@@ -885,10 +912,10 @@ function Planner.Build(db, now)
                     subzone = q.subzone,
                     worldBoss = q.worldBoss,
                 }
-                b.gold = b.gold + q.gold
+                b.gold = b.gold + gold
                 if urgent then
-                    b.urgentGold = b.urgentGold + q.gold
-                    totals.urgentGold = totals.urgentGold + q.gold
+                    b.urgentGold = b.urgentGold + gold
+                    totals.urgentGold = totals.urgentGold + gold
                     urgentSeen[c.id] = true
                     urgentAltSeen[alt.key] = true
                 end

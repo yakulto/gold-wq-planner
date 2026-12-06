@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- **Low-level alts**: their scans overwrote the shared (max-level) gold with their own rewards, and they were planned with max-level gold quests they don't get. Each low-level alt now keeps its own rewards and is planned from those; max alts plan from max-level gold only (a max alt's scan also corrects quests that pay it nothing).
 - Going to Silvermoon put Eversong Woods first ("you're here"), since the city is part of Eversong on the map. The zone you're in no longer counts while resting (city or inn).
 - A quest picked up again after a disconnect, `/reload` or logout away from its area was timed from the return only, recording a too-short run. Quests whose objectives are already partly done when timing starts are no longer timed.
 - **Quest timing used the wrong "in the area" check**: `C_TaskQuest.IsActive` is true for any available world quest, so every gold quest counted as running from login (never timed, and it stole time from quests that were). It now uses the quest log: world quests are only in it while you're in their area.

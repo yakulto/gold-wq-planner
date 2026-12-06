@@ -70,6 +70,7 @@ The window has four tabs: **Plan**, **Quests**, **Alts** and **Options**. Clicki
 The active world quest set is the same for every character, and gold is paid per character, so doing a gold quest on N alts earns N times the gold. The only cost is playtime.
 
 1. **Eligible alts**: explicitly included alts, or max-level alts, or any alt when "Include low-level alts" is on. An alt must have seen world quests at least once ("WQs unlocked"). Order: max level first, then level, then name.
+   - **Low-level alts get different rewards** (other quests pay gold, other amounts). Each low-level alt's scan keeps its own rewards, and the plan uses those for it: only quests that pay that alt gold, at its own amount. A quest it hasn't scanned yet isn't planned for it, so log in on it once. Its scans never change the gold shown for max-level alts, and a quest only low-level alts get gold from shows `low-level` on the Quests tab and isn't planned for max alts.
 2. **Candidate quests**: not expired, gold reward at or above the minimum, and not hidden by the type filters (PvP, pet battle, profession, elite, dungeon/raid).
 3. **Bundles**: for each eligible alt and zone, the quests that alt has not completed (or is locked out of). Cost is the sum of each quest's estimated minutes for that alt (measured, see below, or minutes-per-quest) plus travel-per-zone. Each alt also pays a login cost once.
 4. **Urgent**: a quest is urgent when it expires within the configured number of hours (default 12).

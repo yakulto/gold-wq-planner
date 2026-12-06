@@ -322,6 +322,12 @@ function ns.Prune(now)
                     if not db.quests[key] then c.saNeed[key] = nil end
                 end
             end
+            -- a low-level alt's own rewards, for quests still stored
+            if type(c.rewards) == "table" then
+                for id in pairs(c.rewards) do
+                    if not db.quests[id] then c.rewards[id] = nil end
+                end
+            end
             for _, field in ipairs({ "completed", "locked" }) do
                 local t = c[field]
                 if type(t) == "table" then

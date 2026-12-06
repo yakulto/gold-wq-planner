@@ -290,6 +290,40 @@ do
     db.here, ns.charKey = nil, oldKey
 end
 
+-- 7j. a low-level alt's scan keeps its own rewards and never changes the
+--     shared (max-level) gold; a max alt corrects a quest that pays it nothing
+do
+    local oldCurrent, oldKey, oldPlanner = current, ns.charKey, ns.Planner
+    ns.Planner = { IsMax = function(c) return (c.level or 0) >= (c.maxLevel or 90) end }
+    current = "Low-R"; ns.charKey = "Low-R"
+    db.chars["Low-R"] = { completed = {}, level = 80, maxLevel = 90 }
+    db.quests[901] = { title = "Shared", gold = 1000 * 10000, expiresAt = NOW + 3600, mapID = MAP }
+    world.onMap[MAP] = { 901, 902, 903 }
+    world.money[901] = 300 * 10000   -- low alt gets less
+    world.money[902] = 0             -- low alt gets nothing
+    world.money[903] = 200 * 10000   -- only the low alt gets gold
+    Scan("test")
+    local low = db.chars["Low-R"]
+    check(db.quests[901].gold == 1000 * 10000, "low scan leaves the shared gold alone")
+    check(low.rewards and low.rewards[901] == 300 * 10000, "low alt keeps its own reward")
+    check(low.rewards[902] == 0, "low alt records no gold for it")
+    check(db.quests[903] and db.quests[903].gold == 0 and db.quests[903].lowGold,
+        "low-only gold quest stored with no max-level gold")
+    -- a max alt scans: 903 pays it nothing -> stays 0; 901 pays 1000g
+    current = "MaxScan-R"; ns.charKey = "MaxScan-R"
+    world.money[901] = 1000 * 10000
+    world.money[903] = 0
+    db.quests[904] = { title = "Stale", gold = 50 * 10000, expiresAt = NOW + 3600, mapID = MAP }
+    world.onMap[MAP] = { 901, 903, 904 }
+    world.money[904] = 0
+    Scan("test")
+    check(db.quests[904].gold == 0, "max alt corrects a quest that pays max alts nothing")
+    check(db.chars["MaxScan-R"].rewards == nil, "max alt keeps no own rewards")
+    world.money[901], world.money[902], world.money[903], world.money[904] = nil, nil, nil, nil
+    db.quests[901], db.quests[902], db.quests[903], db.quests[904] = nil, nil, nil, nil
+    current, ns.charKey, ns.Planner = oldCurrent, oldKey, oldPlanner
+end
+
 -- 7i. turning in a world quest lowers that zone's Special Assignment count
 --     right away (world bosses don't count), then a rescan confirms
 do

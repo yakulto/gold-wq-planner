@@ -242,6 +242,17 @@ local function ProcessEntry(entry, now, mapID)
     if not have then api.RequestRewardData(id) end
     local money = api.GetRewardMoney(id)
 
+    -- Rewards differ below max level (other quests give gold, other
+    -- amounts): a low-level alt keeps its own (char.rewards[id] = copper,
+    -- 0 = no gold for it) and never changes the shared gold, which is the
+    -- max-level reward every max alt gets.
+    local char = ns.charKey and ns.db.chars and ns.db.chars[ns.charKey]
+    local isMax = not char or ns.Planner.IsMax(char)
+    if char and not isMax and have then
+        char.rewards = char.rewards or {}
+        char.rewards[id] = money or 0
+    end
+
     -- Special Assignments are kept even without direct gold: their main
     -- reward is a weekly cache the money API doesn't see.
     if (money and money > 0) or special then
@@ -257,7 +268,14 @@ local function ProcessEntry(entry, now, mapID)
         q.wpMapID = mapID -- x/y are relative to the map we queried
         q.x, q.y = entry.x, entry.y
         SetZone(q, q.mapID)
-        q.gold = money or q.gold or 0
+        if isMax then
+            q.gold = money or q.gold or 0
+        else
+            -- a quest only a low-level alt sees with gold: listed, but not
+            -- planned for max alts (gold 0) until a max alt confirms it
+            q.gold = q.gold or 0
+            if money and money > 0 then q.lowGold = true end
+        end
         q.expiresAt = now + secs
         q.fallbackExpiry = fallback or nil
         q.lastSeen = now
@@ -272,7 +290,12 @@ local function ProcessEntry(entry, now, mapID)
         return true, true, "reward data still loading"
     end
     -- data loaded and no gold reward for this character: skip it, but don't
-    -- delete a record another alt saw with gold (Prune expires it later)
+    -- delete a record another alt saw with gold (Prune expires it later).
+    -- A max alt does correct the shared gold: a low-level alt's scan may
+    -- have stored a quest that pays max-level alts nothing.
+    if isMax and quests[id] and not quests[id].special and (quests[id].gold or 0) > 0 then
+        quests[id].gold = 0
+    end
     return true, false, "no gold reward"
 end
 

@@ -33,6 +33,7 @@ local function addChar(db, key, o)
         level = o.level or 90, maxLevel = o.maxLevel or 90,
         include = o.include, wqUnlocked = o.wqUnlocked ~= false,
         lastScan = o.lastScan or NOW, completed = o.completed or {},
+        rewards = o.rewards,
     }
     db.chars[key] = c
     return c
@@ -133,7 +134,7 @@ end
 do
     local db = newDB()
     addChar(db, "A-R", { completed = { [1] = NOW + 100 } })
-    addChar(db, "B-R", { level = 89, include = true, maxLevel = 90 })
+    addChar(db, "B-R", { level = 89, include = true, maxLevel = 90, rewards = { [1] = 100 * G, [2] = 100 * G } })
     addQuest(db, 1, {})
     addQuest(db, 2, {})
     local plan = P.Build(db, NOW)
@@ -147,8 +148,8 @@ end
 do
     local db = newDB()
     addChar(db, "Max-R")
-    addChar(db, "Low-R", { level = 50 })
-    addChar(db, "LowIn-R", { level = 40, include = true })
+    addChar(db, "Low-R", { level = 50, rewards = { [1] = 100 * G } })
+    addChar(db, "LowIn-R", { level = 40, include = true, rewards = { [1] = 100 * G } })
     addChar(db, "MaxOut-R", { include = false })
     addQuest(db, 1, {})
     local plan = P.Build(db, NOW)
@@ -264,7 +265,8 @@ end
 do
     local db = newDB({ dailyBudgetMinutes = 20 })
     addChar(db, "A-R")
-    addChar(db, "B-R", { level = 89 , include = true })
+    addChar(db, "B-R", { level = 89 , include = true,
+        rewards = { 100 * G, 200 * G, 300 * G, 400 * G, 500 * G, 600 * G } })
     for i = 1, 6 do
         addQuest(db, i, { gold = 100 * i, hours = (i % 2 == 0) and 3 or 50, mapID = (i % 3) + 1, zone = "Z" .. ((i % 3) + 1) })
     end
@@ -337,7 +339,7 @@ end
 do
     local db = newDB()
     addChar(db, "Max-R", { level = 90 })
-    addChar(db, "Low-R", { level = 80, include = true })
+    addChar(db, "Low-R", { level = 80, include = true, rewards = { [1] = 100 * G, [2] = 100 * G } })
     addQuest(db, 1, { gold = 100 })
     addQuest(db, 2, { gold = 100 })
     db.chars["Max-R"].completed[2] = NOW + 5 -- Max has fewer quests left -> lower rate
@@ -1132,6 +1134,37 @@ do
     db.settings.paused = false
     plan = P.Build(db, NOW)
     check(not adviceHas(plan, "^Paused:"), "not paused: no tip")
+end
+
+-- Low-level alts: planned from their own scanned rewards, not the
+-- max-level gold; quests only they get gold from aren't planned for max alts
+do
+    local db = newDB()
+    addChar(db, "Max-R", { level = 90 })
+    addChar(db, "Low-R", { level = 80, include = true,
+        rewards = { [1] = 0, [2] = 250 * G, [3] = 40 * G } })
+    addQuest(db, 1, { gold = 100 })   -- max gets 100g, low gets nothing
+    addQuest(db, 2, { gold = 100 })   -- low gets 250g
+    local q3 = addQuest(db, 3, { gold = 0 })    -- only the low alt gets gold
+    q3.gold, q3.lowGold = 0, true
+    addQuest(db, 4, { gold = 100 })   -- low alt never scanned it
+    local plan = P.Build(db, NOW)
+    local max, low = questIds(stepFor(plan, "Max-R")), questIds(stepFor(plan, "Low-R"))
+    check(max[1] and max[2] and max[4] and not max[3], "max alt: max-level gold quests only")
+    check(not low[1], "low alt: no gold for it -> not planned")
+    check(low[2] and low[3], "low alt: its own gold quests planned")
+    check(not low[4], "low alt: unscanned quest not planned")
+    local lowGold = 0
+    for _, b in ipairs(stepFor(plan, "Low-R").bundles) do lowGold = lowGold + b.gold end
+    eq(lowGold, 290 * G, "low alt's gold is its own rewards (250 + 40)")
+    local g, n = P.Remaining(db, NOW, "Low-R")
+    eq(g, 290 * G, "Remaining uses the low alt's rewards")
+    eq(n, 2, "Remaining counts only its gold quests")
+    -- min gold applies to the low alt's own amount
+    db.settings.minGold = 100
+    plan = P.Build(db, NOW)
+    low = questIds(stepFor(plan, "Low-R"))
+    check(low[2] and not low[3], "min gold filters the low alt's own amounts")
 end
 
 print(string.format("%d passed, %d failed", passed, failed))
