@@ -18,4 +18,5 @@ Timing.lua
 UI.lua
 Modes.lua
 Timer.lua
+Transfer.lua
 ElvUI.lua

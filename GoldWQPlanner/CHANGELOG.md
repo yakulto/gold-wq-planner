@@ -13,6 +13,7 @@
 - **Every Midnight world quest is timed**, not just gold ones (pet battles and profession quests excluded), so measured estimates replace the Options values much sooner, and time spent on non-gold quests no longer counts as travel.
 
 ### Added
+- **Export / import** (`/gwq export`, `/gwq import`): move your data to another machine as a copy-paste string; imports merge (newer alt scans and quest sightings win, timing keeps more samples, settings from the import). New file: restart the game once.
 - **Pause** button (and `/gwq pause`) for when you're not in the mood: no reminders, alerts or timer window until you resume; scanning and timing continue.
 - **Switch alert**: when this character is done with its urgent quests but other alts still have some, a chat + on-screen raid warning + sound says who to switch to, how much urgent work is left and when the first quest expires (repeats every 10 min; `/gwq switch`). When a character has nothing left, it says who's next.
 - **Hide / Show a quest** on the Quests tab: hidden quests leave the plan on every alt and don't count toward Special Assignment unlocks in the plan; they stay listed, greyed out, to unhide.

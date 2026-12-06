@@ -648,6 +648,10 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
             ns.print("Login reminder for urgent quests: " .. (s.loginAlert and "on" or "off") .. ".")
             if s.loginAlert then LoginAlert() end
         end
+    elseif cmd == "export" then
+        if ns.Transfer then ns.Transfer.ShowExport() end
+    elseif cmd == "import" then
+        if ns.Transfer then ns.Transfer.ShowImport() end
     elseif cmd == "pause" then
         ns.SetPaused(not ns.IsPaused())
     elseif cmd == "switch" then
@@ -675,6 +679,8 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
         print("  /gwq timer - turn the quest timer window on/off")
         print("  /gwq switch - turn the switch-alt alert on/off")
         print("  /gwq pause - pause / resume all reminders, alerts and the timer window")
+        print("  /gwq export - copy your data to use the addon on another machine")
+        print("  /gwq import - paste data exported on another machine (merged with this one's)")
         print("  /gwq help - this list")
     end
 end

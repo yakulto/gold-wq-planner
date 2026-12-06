@@ -24,7 +24,11 @@ Copy the `GoldWQPlanner` folder into `World of Warcraft\_retail_\Interface\AddOn
 | `/gwq warn <minutes>` | Warn (chat, on-screen, sound) when one of this character's planned quests expires within that many minutes (default 30; `0` = off) |
 | `/gwq timer` | Turn the quest timer window on/off |
 | `/gwq switch` | Turn the switch-alt alert on/off (on by default) |
-| `/gwq pause` | Pause / resume all reminders, alerts and the timer window (same as the **Pause** button) |
+| `/gwq pause` | Pause / resume all reminders, alerts and the timer window (same as the **Another machine**: `/gwq export` shows a string with your alts, quests, timings, your own quest times, hidden quests and settings; copy it (Select all, Ctrl+C). On the other machine, `/gwq import`, paste (Ctrl+V) and click Import. It's merged, not overwritten: for each alt the newer scan wins, for each quest the newer sighting wins, timing averages keep the side with more samples, and settings come from the import. Window positions and the debug log stay local. (Copying `WTF\Account\<account>\SavedVariables\GoldWQPlanner.lua` while the game is closed also works, but replaces everything.)
+
+**Pause** button) |
+| `/gwq export` | Show your data as a string to copy, to use the addon on another machine |
+| `/gwq import` | Paste a string exported on another machine; it's merged with this machine's data |
 | `/gwq alert` | Turn the login reminder on/off: about 20 seconds after you log in, chat lists this character's urgent (Step 0) quests (on by default) |
 | `/gwq help` | List commands |
 
