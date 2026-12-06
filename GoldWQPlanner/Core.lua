@@ -385,7 +385,8 @@ end
 local ALERT_DELAY = 20
 local function LoginAlert()
     if not (ns.db and ns.charKey and ns.Planner) then return end
-    if not ns.Planner.GetSettings(ns.db).loginAlert then return end
+    local st = ns.Planner.GetSettings(ns.db)
+    if not st.loginAlert or st.paused then return end
     local plan = ns.GetPlan()
     local list = ns.Planner.UrgentFor(plan, ns.charKey)
     if #list == 0 then
@@ -423,8 +424,9 @@ end)
 local warned = {}
 local function ExpiryCheck()
     if not (ns.db and ns.charKey and ns.Planner) then return end
-    local mins = ns.Planner.GetSettings(ns.db).expiryWarnMinutes or 0
-    if mins <= 0 then return end
+    local st = ns.Planner.GetSettings(ns.db)
+    local mins = st.expiryWarnMinutes or 0
+    if mins <= 0 or st.paused then return end
     local now = ns.now()
     for _, q in ipairs(ns.Planner.ExpiringFor(ns.GetPlan(), ns.charKey, now, mins * 60)) do
         if not warned[q.questID] then
@@ -460,7 +462,8 @@ local switchReady = false -- not before the login reminder has run
 
 local function SwitchCheck()
     if not (switchReady and ns.db and ns.charKey and ns.Planner) then return end
-    if not ns.Planner.GetSettings(ns.db).switchAlert then return end
+    local st = ns.Planner.GetSettings(ns.db)
+    if not st.switchAlert or st.paused then return end
     if InCombatLockdown and InCombatLockdown() then return end
     local now = ns.now()
     local a = ns.Planner.SwitchAdvice(ns.GetPlan(), ns.charKey, now)
@@ -495,6 +498,22 @@ local function SwitchCheck()
     end
 end
 ns.SwitchCheck = SwitchCheck
+
+-- "Not in the mood": pause / resume every reminder, alert and the timer
+-- window. Scanning and timing keep running, so data stays current.
+function ns.SetPaused(paused)
+    if not (ns.db and ns.db.settings) then return end
+    ns.db.settings.paused = paused and true or false
+    ns.print(paused and "Paused: no reminders, alerts or timer window. /gwq pause to resume."
+        or "Resumed: reminders, alerts and the timer window are back.")
+    if not paused then switchKey = nil end -- say where things stand again
+    if ns.Timer then ns.Timer.Refresh() end
+    ns:Fire("DATA_UPDATED")
+end
+
+function ns.IsPaused()
+    return ns.db and ns.Planner.GetSettings(ns.db).paused and true or false
+end
 
 ns:RegisterCallback("LOGIN", function()
     if not (C_Timer and C_Timer.After) then return end
@@ -623,6 +642,8 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
             ns.print("Login reminder for urgent quests: " .. (s.loginAlert and "on" or "off") .. ".")
             if s.loginAlert then LoginAlert() end
         end
+    elseif cmd == "pause" then
+        ns.SetPaused(not ns.IsPaused())
     elseif cmd == "switch" then
         local s = ns.db and ns.db.settings
         if s then
@@ -647,6 +668,7 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
         print("  /gwq warn <minutes> - warn when this character's quests expire within that (0 = off)")
         print("  /gwq timer - turn the quest timer window on/off")
         print("  /gwq switch - turn the switch-alt alert on/off")
+        print("  /gwq pause - pause / resume all reminders, alerts and the timer window")
         print("  /gwq help - this list")
     end
 end

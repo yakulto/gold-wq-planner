@@ -30,6 +30,7 @@ local DEFAULT_SETTINGS = {
     loginAlert = true,         -- chat reminder of this alt's urgent quests at login
     showTimer = true,          -- pop-out window while a quest is being timed
     switchAlert = true,        -- tell you to switch alts when this one is done (urgent first)
+    paused = false,            -- "not in the mood": no reminders, alerts or timer window
 }
 Planner.DEFAULT_SETTINGS = DEFAULT_SETTINGS
 
@@ -1102,6 +1103,9 @@ function Planner.Build(db, now)
 
     -- 3. advice
     local advice = plan.advice
+    if s.paused then
+        advice[#advice + 1] = "Paused: no reminders, alerts or timer window. Click Pause again (or /gwq pause) to resume."
+    end
     if #alts == 0 then
         advice[#advice + 1] = "No eligible alts yet. Log in on each alt (max level by default) so its world quests and completions get recorded."
     end

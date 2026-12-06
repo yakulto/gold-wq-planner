@@ -27,7 +27,9 @@ local result -- { name, text, untilT }
 local titles = {} -- last title shown per quest (the API may not have it after turn-in)
 
 local function Enabled()
-    return ns.db and ns.Planner.GetSettings(ns.db).showTimer ~= false
+    if not ns.db then return false end
+    local s = ns.Planner.GetSettings(ns.db)
+    return s.showTimer ~= false and not s.paused
 end
 
 local function Locked()
@@ -239,7 +241,7 @@ end)
 -- /gwq timer
 function Timer.Toggle()
     if not (ns.db and ns.db.settings) then return end
-    ns.db.settings.showTimer = not Enabled()
+    ns.db.settings.showTimer = ns.Planner.GetSettings(ns.db).showTimer == false
     ns.print("Quest timer window: " .. (ns.db.settings.showTimer and "on" or "off") .. ".")
     Timer.Refresh()
     ns:Fire("DATA_UPDATED")

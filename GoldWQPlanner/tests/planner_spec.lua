@@ -1121,5 +1121,18 @@ do
     eq(P.SwitchAdvice(plan, "B-R", NOW), nil, "B has work left: no advice")
 end
 
+-- Paused ("not in the mood"): the plan still builds, with a Tips line
+do
+    local db = newDB({ paused = true })
+    addChar(db, "A-R", { level = 90 })
+    addQuest(db, 1, { gold = 100, hours = 40 })
+    local plan = P.Build(db, NOW)
+    check(adviceHas(plan, "^Paused:"), "paused: tip says so")
+    eq(#plan.steps, 1, "paused: plan still built")
+    db.settings.paused = false
+    plan = P.Build(db, NOW)
+    check(not adviceHas(plan, "^Paused:"), "not paused: no tip")
+end
+
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

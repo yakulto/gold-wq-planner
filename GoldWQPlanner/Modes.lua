@@ -226,7 +226,8 @@ local function RefreshMini()
     local cur, nxt = ns.Planner.NextLogin(plan, ns.charKey)
 
     local name, class = CharInfo()
-    SetFrameTitle(mini, "Gold WQ " .. DASH .. " " .. ClassColored(class, name))
+    SetFrameTitle(mini, "Gold WQ " .. DASH .. " " .. ClassColored(class, name)
+        .. ((ns.IsPaused and ns.IsPaused()) and " |cffff5050(paused)|r" or ""))
     mini.resetText:SetText(ns.ResetText() or "")
 
     if cur then

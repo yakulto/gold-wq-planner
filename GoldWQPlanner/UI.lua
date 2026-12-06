@@ -1832,6 +1832,23 @@ local function CreateMainFrame()
     scan:SetScript("OnLeave", function() GameTooltip:Hide() end)
     ApplyLock()
 
+    -- pause toggle ("not in the mood"), between the tabs (end at 390) and
+    -- the mode toggle (starts at 458)
+    local pause = skin("button", CreateFrame("Button", nil, frame, "UIPanelButtonTemplate"))
+    pause:SetSize(60, 22)
+    pause:SetPoint("TOPLEFT", frame, "TOPLEFT", 394, -30)
+    pause:SetScript("OnClick", function() ns.SetPaused(not ns.IsPaused()) end)
+    pause:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine(ns.IsPaused() and "Paused" or "Pause")
+        GameTooltip:AddLine("Not in the mood for gold WQs: no login reminder, expiry warnings, switch alerts or timer window. "
+            .. "Scanning and timing keep going. Click again (or /gwq pause) to resume.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    pause:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    frame.pauseButton = pause
+    UI.UpdatePause()
+
     -- display mode toggle, left of "Scan now" (x 458..582; tabs end at 390)
     local modes = CreateModeToggle(frame, "full")
     modes:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -138, -32)
@@ -1867,8 +1884,20 @@ local function CreateMainFrame()
     return frame
 end
 
+-- Pause button text and the window title follow the paused setting.
+function UI.UpdatePause()
+    if not frame then return end
+    local paused = ns.IsPaused and ns.IsPaused()
+    if frame.pauseButton then
+        frame.pauseButton:SetText(paused and "|cffff5050Paused|r" or "Pause")
+    end
+    local title = paused and "Gold WQ Planner (paused)" or "Gold WQ Planner"
+    if frame.SetTitle then frame:SetTitle(title) elseif frame.TitleText then frame.TitleText:SetText(title) end
+end
+
 function UI.Refresh()
     if not (frame and frame:IsShown()) then return end
+    UI.UpdatePause()
     if InCombatLockdown() then
         dirty = true
         return
