@@ -340,14 +340,34 @@ local function Filtered(q, s)
     return nil
 end
 
+-- Quests the user hid (Quests tab): db.hiddenQuests[questID] = true. A
+-- Special Assignment is also hidden by title ("sa:<title>"), so its locked
+-- map-icon copy and the real quest hide together. Kept when the quest
+-- expires: world quests come back with the same ID.
+local function IsHidden(db, id, q)
+    local h = db and db.hiddenQuests
+    if not h then return false end
+    if h[id] then return true end
+    return (q and q.special and q.title and h["sa:" .. q.title]) and true or false
+end
+Planner.IsHidden = IsHidden
+
+function Planner.SetHidden(db, id, q, hidden)
+    db.hiddenQuests = db.hiddenQuests or {}
+    local v = hidden and true or nil
+    db.hiddenQuests[id] = v
+    if q and q.special and q.title then db.hiddenQuests["sa:" .. q.title] = v end
+end
+
 -- Active gold quests hidden by the type filters: total and count per filter.
 function Planner.HiddenByFilters(db, now, s)
     s = s or GetSettings(db)
     local total, by = 0, {}
-    for _, q in pairs((db and db.quests) or {}) do
+    for id, q in pairs((db and db.quests) or {}) do
         if type(q) == "table" and (q.expiresAt or 0) > now
             and ((q.gold or 0) > 0 or q.special) then
             local why = Filtered(q, s)
+            if not why and IsHidden(db, id, q) then why = "hidden by you" end
             if why then
                 total = total + 1
                 by[why] = (by[why] or 0) + 1
@@ -358,9 +378,12 @@ function Planner.HiddenByFilters(db, now, s)
 end
 
 -- Candidate quests: not expired, gold > 0 and >= minGold (Special
--- Assignments are exempt from the gold rules), passing type filters.
+-- Assignments are exempt from the gold rules), passing type filters, not
+-- hidden by the user (unless includeHidden: the Quests tab lists them).
+-- Hidden quests are out of the plan entirely, so they also don't count
+-- toward a Special Assignment's unlock in the plan.
 -- Sorted by expiry (soonest first), then questID.
-function Planner.Candidates(db, now, s)
+function Planner.Candidates(db, now, s, includeHidden)
     s = s or GetSettings(db)
     local minCopper = (s.minGold or 0) * 10000
     local out = {}
@@ -369,7 +392,8 @@ function Planner.Candidates(db, now, s)
         if type(q) == "table"
             and (q.expiresAt or 0) > now
             and (q.special or (gold > 0 and gold >= minCopper))
-            and not Filtered(q, s) then
+            and not Filtered(q, s)
+            and (includeHidden or not IsHidden(db, id, q)) then
             q.gold = gold
             out[#out + 1] = { id = id, q = q }
         end
@@ -443,7 +467,7 @@ function Planner.QuestStats(db, now)
     local s = GetSettings(db)
     local alts = EligibleAlts(db, s)
     local out = {}
-    for _, c in ipairs(Planner.Candidates(db, now, s)) do
+    for _, c in ipairs(Planner.Candidates(db, now, s, true)) do
         local done, locked = 0, 0
         for _, a in ipairs(alts) do
             if IsLocked(a.char, c.id) then
@@ -459,9 +483,16 @@ function Planner.QuestStats(db, now)
             locked = locked,
             eligible = #alts - locked,
             urgent = (c.q.expiresAt - now) <= s.urgentHours * 3600,
+            hidden = IsHidden(db, c.id, c.q) or nil,
         }
     end
-    return out
+    -- hidden quests at the bottom, otherwise the expiry order stays
+    local shown, hid = {}, {}
+    for _, e in ipairs(out) do
+        if e.hidden then hid[#hid + 1] = e else shown[#shown + 1] = e end
+    end
+    for _, e in ipairs(hid) do shown[#shown + 1] = e end
+    return shown
 end
 
 ---------------------------------------------------------------------------
@@ -1036,7 +1067,7 @@ function Planner.Build(db, now)
         for name, n in pairs(hiddenBy) do parts[#parts + 1] = name .. " " .. n end
         table.sort(parts)
         advice[#advice + 1] = string.format(
-            "%d gold %s hidden by your filters (%s) - change in Options.",
+            "%d gold %s hidden (%s) - change in Options or on the Quests tab.",
             hidden, hidden == 1 and "quest" or "quests", table.concat(parts, ", "))
     end
     -- quests seen by the last scan whose rewards hadn't loaded yet aren't

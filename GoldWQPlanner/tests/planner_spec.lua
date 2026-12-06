@@ -966,13 +966,13 @@ do
     addQuest(db, 4, { gold = 100 })
     local plan = P.Build(db, NOW)
     eq(plan.totals.hiddenByFilters, 3, "3 quests hidden by filters")
-    check(adviceHas(plan, "3 gold quests hidden by your filters %(PvP 2, pet battle 1%)"),
+    check(adviceHas(plan, "3 gold quests hidden %(PvP 2, pet battle 1%)"),
         "hidden-by-filter tip lists counts per filter")
     db.settings.excludePvP = false
     db.settings.excludePetBattle = false
     plan = P.Build(db, NOW)
     eq(plan.totals.hiddenByFilters, 0, "nothing hidden once filters are off")
-    check(not adviceHas(plan, "hidden by your filters"), "no tip when nothing hidden")
+    check(not adviceHas(plan, "quests? hidden %("), "no tip when nothing hidden")
     eq(plan.totals.questsAvailable, 4, "PvP quests planned once allowed")
 end
 
@@ -1030,6 +1030,60 @@ do
     local q = db.timing.quests[7]
     check(q.n == 3 and q.best == 90 and q.worst == 150, "best / worst kept")
     check(q.last == 150 and q.lastAt == 3000 and q.lastChar == "A-R", "last run kept")
+end
+
+-- Hidden quests (Quests tab): out of the plan and its SA unlock maths,
+-- still listed by QuestStats (flagged, at the bottom), counted in the tip
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addQuest(db, 1, { gold = 0, special = true, mapID = 20, zone = "SA Zone", hours = 30, title = "Special Assignment: X" })
+    addQuest(db, 2, { gold = 100, mapID = 20, zone = "SA Zone", hours = 40 })
+    addQuest(db, 3, { gold = 100, mapID = 20, zone = "SA Zone", hours = 40 })
+    addQuest(db, 4, { gold = 100, mapID = 20, zone = "SA Zone", hours = 5 })
+    local plan = P.Build(db, NOW)
+    local function planned(id)
+        for _, st in ipairs(allSteps(plan)) do if questIds(st)[id] then return true end end
+        return false
+    end
+    local function saBundle()
+        for _, st in ipairs(plan.steps) do
+            for _, b in ipairs(st.bundles) do if b.special then return b end end
+        end
+    end
+    eq(saBundle().unlockExtra, nil, "3 zone quests: SA unlocks in the run")
+    P.SetHidden(db, 3, db.quests[3], true)
+    check(P.IsHidden(db, 3, db.quests[3]), "quest 3 hidden")
+    plan = P.Build(db, NOW)
+    check(not planned(3), "hidden quest not in the plan")
+    check(planned(2), "other quests still planned")
+    eq(saBundle().unlockExtra, 1, "hidden quest doesn't count toward the SA unlock")
+    check(adviceHas(plan, "hidden by you 1"), "tip counts quests hidden by you")
+    -- hiding an urgent quest takes it out of Step 0 (and its unlock count) too
+    P.SetHidden(db, 4, db.quests[4], true)
+    plan = P.Build(db, NOW)
+    check(not planned(4), "hidden urgent quest not in Step 0")
+    eq(saBundle().unlockExtra, 2, "hidden urgent quest doesn't count either")
+    -- Quests tab still lists them, flagged, after the others
+    local stats = P.QuestStats(db, NOW)
+    eq(#stats, 4, "QuestStats lists hidden quests too")
+    check(stats[3].hidden and stats[4].hidden and not stats[1].hidden and not stats[2].hidden,
+        "hidden quests flagged and listed last")
+    -- a Special Assignment hides by title: its locked map-icon copy too
+    db.quests[-500] = { title = "Special Assignment: X", special = true, poi = true, gold = 0,
+                        mapID = 20, zone = "SA Zone", expiresAt = NOW + 30 * H }
+    P.SetHidden(db, 1, db.quests[1], true)
+    check(P.IsHidden(db, -500, db.quests[-500]), "SA locked copy hidden with the real one")
+    plan = P.Build(db, NOW)
+    check(not planned(1) and not planned(-500), "hidden SA out of the plan")
+    -- unhide restores
+    P.SetHidden(db, 1, db.quests[1], false)
+    P.SetHidden(db, 3, db.quests[3], false)
+    P.SetHidden(db, 4, db.quests[4], false)
+    check(not P.IsHidden(db, -500, db.quests[-500]), "unhide clears the SA title too")
+    plan = P.Build(db, NOW)
+    check(planned(3) and planned(4) and planned(1), "unhidden quests back in the plan")
+    check(not adviceHas(plan, "hidden by you"), "no tip once nothing is hidden")
 end
 
 print(string.format("%d passed, %d failed", passed, failed))

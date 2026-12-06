@@ -1123,20 +1123,49 @@ end
 -- layout (adds "Discovered") without affecting the Plan tab's rows.
 -- { x, width, justify } for c1..c7; header labels below use the same table.
 local QUEST_COLS = {
-    { 4, 184, "LEFT" },    -- Quest
-    { 192, 96, "LEFT" },   -- Zone
-    { 292, 76, "RIGHT" },  -- Reward
-    { 372, 62, "RIGHT" },  -- Time left
-    { 438, 78, "RIGHT" },  -- Avg time
-    { 520, 36, "RIGHT" },  -- Done
-    { 560, 80, "RIGHT" },  -- Discovered
+    { 4, 170, "LEFT" },    -- Quest
+    { 178, 92, "LEFT" },   -- Zone
+    { 274, 72, "RIGHT" },  -- Reward
+    { 350, 58, "RIGHT" },  -- Time left
+    { 412, 76, "RIGHT" },  -- Avg time
+    { 492, 34, "RIGHT" },  -- Done
+    { 530, 66, "RIGHT" },  -- Discovered
 }
+local HIDE_X, HIDE_W = 602, 44 -- Hide / Show button
 
 local function LayoutQuestRow(r)
     if not r.c7 then
         r.c7 = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         r.c7:SetWordWrap(false)
     end
+    if not r.hideBtn then
+        local b = skin("button", CreateFrame("Button", nil, r, "UIPanelButtonTemplate"))
+        b:SetSize(HIDE_W, ROW_H - 2)
+        b:SetPoint("LEFT", r, "LEFT", HIDE_X, 0)
+        b:SetNormalFontObject("GameFontNormalSmall")
+        b:SetHighlightFontObject("GameFontHighlightSmall")
+        b:SetScript("OnClick", function(self)
+            local d = r.data
+            if not (d and ns.db) then return end
+            ns.Planner.SetHidden(ns.db, d.id, d.q, not d.hidden)
+            ns:Fire("DATA_UPDATED")
+        end)
+        b:SetScript("OnEnter", function(self)
+            local d = r.data
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            if d and d.hidden then
+                GameTooltip:SetText("Show in the plan again", 1, 1, 1)
+            else
+                GameTooltip:SetText("Hide from the plan", 1, 1, 1)
+                GameTooltip:AddLine("The plan skips it on every alt and doesn't count it toward a Special Assignment unlock. "
+                    .. "It stays hidden when the quest comes back; Show to undo.", 0.8, 0.8, 0.8, true)
+            end
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        r.hideBtn = b
+    end
+    r.hideBtn:Show()
     for i, col in ipairs(QUEST_COLS) do
         local f = r["c" .. i]
         f:ClearAllPoints()
@@ -1209,7 +1238,12 @@ local function UpdateQuestRow(r, d)
         SetColor(r.c5, COLOR_GREY)
     end
     r.c6:SetText(d.done .. "/" .. d.eligible)
-    if d.urgent then
+    r.data = d
+    r.hideBtn:SetText(d.hidden and "Show" or "Hide")
+    if d.hidden then
+        r.c1:SetText((q.title and DisplayTitle(q) or ("Quest " .. d.id)) .. " (hidden)")
+        for i = 1, 7 do SetColor(r["c" .. i], COLOR_GREY) end
+    elseif d.urgent then
         SetColor(r.c1, COLOR_RED); SetColor(r.c4, COLOR_RED)
     end
     local title = q.title or ("Quest " .. d.id)
