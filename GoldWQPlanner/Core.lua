@@ -458,7 +458,7 @@ end)
 
 ---------------------------------------------------------------------------
 -- Switch alert: when this character has no urgent (Step 0) quests left but
--- other alts do, say so loudly (chat, on-screen, sound) and repeat every
+-- other alts do (or the ones left here expire well after theirs), say so loudly (chat, on-screen, sound) and repeat every
 -- 10 min while you stay; when it has nothing left at all, say who's next
 -- (once). Checked after plan updates (turn-ins) and every minute.
 ---------------------------------------------------------------------------
@@ -485,6 +485,12 @@ local function SwitchCheck()
             a.alts, a.alts == 1 and "alt" or "alts", ns.FormatTimeLeft(a.expiresIn),
             ns.Planner.FormatMinutes(a.minutes))
         if a.tight then msg = msg .. " Running out of time!" end
+        if a.back then
+            msg = msg .. string.format(" Come back here for %s%s (expires in %s).",
+                tostring(a.back.title),
+                a.back.count > 1 and string.format(" and %d more", a.back.count - 1) or "",
+                ns.FormatTimeLeft(a.back.expiresIn))
+        end
     else
         msg = string.format("Done here. Log in %s next (%d %s, %s).", tostring(a.nextName),
             a.quests or 0, (a.quests or 0) == 1 and "quest" or "quests", ns.Planner.GoldText(a.gold or 0))

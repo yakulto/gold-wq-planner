@@ -275,8 +275,19 @@ end
 --     first of those quests expires)
 --   { kind = "done", nextKey, nextName, quests, gold }
 --     nothing left here at all (within budget): who to log in next
+--     early = true when this character still has urgent quests, but they
+--     expire well after the other alts' (back = { title, expiresIn, count }):
+--     do the soonest ones everywhere first, come back for these later.
+Planner.EARLY_SWITCH_GAP = 3600 -- other alts' quests must expire >= 1h sooner
+
 function Planner.SwitchAdvice(plan, charKey, now)
-    if #Planner.UrgentFor(plan, charKey) > 0 then return nil end
+    local mine = Planner.UrgentFor(plan, charKey)
+    -- with urgent quests left here, only quests expiring well before ours count
+    local before = nil
+    if #mine > 0 then
+        if not mine[1].expiresAt then return nil end
+        before = mine[1].expiresAt - Planner.EARLY_SWITCH_GAP
+    end
     local alts, quests, minutes, firstExp, first = 0, 0, 0, nil, nil
     for _, step in ipairs((plan and plan.urgent and plan.urgent.steps) or {}) do
         if step.charKey ~= charKey then
@@ -284,13 +295,16 @@ function Planner.SwitchAdvice(plan, charKey, now)
             for _, b in ipairs(step.bundles or {}) do
                 if not b.later then
                     for _, q in ipairs(b.quests or {}) do
-                        n = n + 1
-                        if q.expiresAt and (not firstExp or q.expiresAt < firstExp) then firstExp = q.expiresAt end
+                        if not before or (q.expiresAt and q.expiresAt <= before) then
+                            n = n + 1
+                            if q.expiresAt and (not firstExp or q.expiresAt < firstExp) then firstExp = q.expiresAt end
+                        end
                     end
                 end
             end
             if n > 0 then
                 alts, quests = alts + 1, quests + n
+                -- whole step (incl. its later-expiring quests): errs on the safe side
                 minutes = minutes + (step.minutes or 0)
                 first = first or step
             end
@@ -298,12 +312,22 @@ function Planner.SwitchAdvice(plan, charKey, now)
     end
     if first then
         local left = (firstExp or now) - now
-        return {
+        local a = {
             kind = "urgent", nextKey = first.charKey, nextName = first.charName,
             alts = alts, quests = quests, minutes = minutes, expiresIn = left,
             tight = minutes * 60 >= left * 0.75,
         }
+        if #mine > 0 then
+            -- only leave if the trip there (and back) fits before ours expire;
+            -- otherwise finish here first, as before
+            local backIn = mine[1].expiresAt - now
+            if minutes * 60 >= backIn * 0.75 then return nil end
+            a.early = true
+            a.back = { title = mine[1].title, expiresIn = backIn, count = #mine }
+        end
+        return a
     end
+    if #mine > 0 then return nil end
     local cur, nxt = Planner.NextLogin(plan, charKey)
     if not cur and nxt and Planner.LaterCount(plan, charKey) == 0 then
         return { kind = "done", nextKey = nxt.charKey, nextName = nxt.charName,

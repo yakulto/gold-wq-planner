@@ -1123,6 +1123,49 @@ do
     eq(P.SwitchAdvice(plan, "B-R", NOW), nil, "B has work left: no advice")
 end
 
+-- SwitchAdvice early: urgent left here, but other alts' quests expire sooner
+do
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addChar(db, "B-R", { level = 90 })
+    addQuest(db, 1, { gold = 500, hours = 1, zone = "Z1", mapID = 1 })   -- 1h left
+    addQuest(db, 2, { gold = 500, hours = 5, zone = "Z2", mapID = 2 })   -- 5h left
+    local plan = P.Build(db, NOW)
+    eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "A still has the 1h quest: stay")
+    -- A did the 1h quest; B still needs it, A's 5h one can wait
+    db.chars["A-R"].completed[1] = NOW + 1 * H
+    plan = P.Build(db, NOW)
+    local a = P.SwitchAdvice(plan, "A-R", NOW)
+    check(a and a.kind == "urgent" and a.early and a.nextKey == "B-R", "1h quest done: switch to B early")
+    eq(a and a.quests, 1, "only B's sooner quest counts")
+    check(a and math.abs(a.expiresIn - 1 * H) < 1, "first expiry in 1h")
+    check(a and a.back and a.back.title == "Q2" and a.back.count == 1, "come back for Q2")
+    check(a and a.back and math.abs(a.back.expiresIn - 5 * H) < 1, "Q2 expires in 5h")
+    -- B never gets early advice while it still has the 1h quest
+    eq(P.SwitchAdvice(plan, "B-R", NOW), nil, "B has the soonest quest: stay")
+    -- expiries close together (1h vs 1h30): finish here first
+    db.quests[2].expiresAt = NOW + 90 * 60
+    plan = P.Build(db, NOW)
+    eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "less than 1h apart: no early switch")
+    -- B's quest expires in 12 min, A's in 1h13m: B's ~9+ min trip fits
+    db.quests[1].expiresAt = NOW + 12 * 60
+    db.quests[2].expiresAt = NOW + 73 * 60
+    plan = P.Build(db, NOW)
+    a = P.SwitchAdvice(plan, "A-R", NOW)
+    check(a and a.early, "12 min vs 1h13m: early switch fits")
+    -- no time for B's trip before A's own quest expires: finish here
+    local s0
+    for _, st in ipairs(plan.urgent.steps) do if st.charKey == "B-R" then s0 = st end end
+    local saved = s0.minutes
+    s0.minutes = 60 -- B's urgent work: 1h, A's quest expires in 1h13m
+    eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "B's work wouldn't fit before A's quest expires: stay")
+    s0.minutes = saved
+    -- B did it too: A's remaining urgent quest is its own, no switch
+    db.chars["B-R"].completed[1] = NOW + 1 * H
+    plan = P.Build(db, NOW)
+    eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "nothing sooner elsewhere: stay and finish")
+end
+
 -- Paused ("not in the mood"): the plan still builds, with a Tips line
 do
     local db = newDB({ paused = true })
