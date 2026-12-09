@@ -128,7 +128,7 @@ Some world quests only show for some characters (for example faction-gated quest
 - **World bosses** don't count toward a Special Assignment unlock: confirmed for "Lair:" bosses, and forum reports say outdoor bosses don't either (not yet confirmed in-game).
 - **Scanning**: a full scan of all Midnight maps runs at login, on Scan now, on zone changes and every 10 minutes; in between, quick scans only check maps that had quests. Opening the world map also rescans (it loads reward data).
 
-See `CHANGELOG.md` for what changed in each version.
+See `GoldWQPlanner/CHANGELOG.md` for what changed in each version.
 
 ## Known limitations
 
