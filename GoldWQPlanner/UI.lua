@@ -1311,12 +1311,12 @@ local function CreateAltRow(parent)
         f:SetWordWrap(false)
         return f
     end
-    r.name = fs(30, 112, "LEFT")
-    r.level = fs(146, 24, "RIGHT")
-    r.age = fs(218, 56, "LEFT")
-    r.remaining = fs(276, 80, "RIGHT")
-    r.speed = fs(362, 40, "RIGHT")
-    r.status = fs(410, 140, "LEFT")
+    r.name = fs(30, 140, "LEFT")
+    r.level = fs(172, 24, "RIGHT")
+    r.age = fs(264, 60, "LEFT")
+    r.remaining = fs(328, 76, "RIGHT")
+    r.speed = fs(412, 44, "RIGHT")
+    r.status = fs(472, 140, "LEFT")
 
     -- priority: left-click raises (Low -> Normal -> High), right-click lowers
     local PRIO_UP = { low = "normal", normal = "high", high = "high" }
@@ -1332,8 +1332,8 @@ local function CreateAltRow(parent)
         GameTooltip:Show()
     end
     r.prio = CreateFrame("Button", nil, r)
-    r.prio:SetSize(40, 16)
-    r.prio:SetPoint("LEFT", r, "LEFT", 174, 0)
+    r.prio:SetSize(48, 16)
+    r.prio:SetPoint("LEFT", r, "LEFT", 206, 0)
     r.prio:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     r.prio:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
     r.prio.text = r.prio:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -1408,6 +1408,8 @@ local function UpdateAltRow(r, d)
     r.status:SetText(status)
     SetColor(r.status, d.ok and COLOR_WHITE or COLOR_GREY)
     r.reset:SetShown(c.include ~= nil)
+    -- long statuses may run on past where Reset sits when it's hidden
+    r.status:SetWidth(c.include ~= nil and 84 or 140)
     if c.priority == "high" then
         r.prio.text:SetText("High")
         SetColor(r.prio.text, COLOR_GREEN)
@@ -1436,13 +1438,13 @@ local function BuildAltsPanel(parent)
 
     local hdr = CreateHeaderRow(p, {
         { 0, 28, "CENTER", "Use" },
-        { 30, 112, "LEFT", "Character" },
-        { 146, 24, "RIGHT", "Lv" },
-        { 174, 40, "CENTER", "Priority" },
-        { 218, 56, "LEFT", "Last scan" },
-        { 276, 80, "RIGHT", "Gold left" },
-        { 362, 40, "RIGHT", "Speed" },
-        { 410, 140, "LEFT", "Status" },
+        { 30, 140, "LEFT", "Character" },
+        { 172, 24, "RIGHT", "Lv" },
+        { 206, 48, "CENTER", "Priority" },
+        { 264, 60, "LEFT", "Last scan" },
+        { 328, 76, "RIGHT", "Gold left" },
+        { 412, 44, "RIGHT", "Speed" },
+        { 472, 84, "LEFT", "Status" },
     })
     hdr:SetPoint("TOPLEFT", p, "TOPLEFT", 0, -30)
     hdr:SetPoint("TOPRIGHT", p, "TOPRIGHT", -26, -30)
