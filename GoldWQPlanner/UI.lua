@@ -925,7 +925,7 @@ local function BuildPlanPanel(parent)
         GameTooltip:AddLine("Waypoints for this character's quests until the next switch, in walking order "
             .. "(the first zone starts at the quest nearest to you). Follows your turn-ins and clears itself "
             .. "when it's time to switch. With TomTom: one waypoint per quest; without: a map pin on the next one. "
-            .. "Same as /gwq route.", 1, 1, 1, true)
+            .. "Same as /goldwq route.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     p.route:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -988,7 +988,7 @@ local function BuildPlanPanel(parent)
     p.empty:SetWidth(460)
     p.empty:SetJustifyH("CENTER")
     SetColor(p.empty, COLOR_GREY)
-    p.empty:SetText("No plan yet " .. DASH .. " log in on your alts and run /gwq scan.")
+    p.empty:SetText("No plan yet " .. DASH .. " log in on your alts and run /goldwq scan.")
     p.empty:Hide()
 
     function p:Refresh()
@@ -1824,7 +1824,7 @@ local function CreateMainFrame()
     scan:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("Scan now")
-        GameTooltip:AddLine("Rescans the world quests and this character's completions (same as /gwq scan).",
+        GameTooltip:AddLine("Rescans the world quests and this character's completions (same as /goldwq scan).",
             1, 1, 1, true)
         GameTooltip:Show()
     end)
@@ -1841,7 +1841,7 @@ local function CreateMainFrame()
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:AddLine(ns.IsPaused() and "Paused" or "Pause")
         GameTooltip:AddLine("Not in the mood for gold WQs: no login reminder, expiry warnings, switch alerts or timer window. "
-            .. "Scanning and timing keep going. Click again (or /gwq pause) to resume.", 1, 1, 1, true)
+            .. "Scanning and timing keep going. Click again (or /goldwq pause) to resume.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     pause:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1989,7 +1989,7 @@ function UI.QuickLook(mode)
         ns.Modes.Show("mini")
     end
 end
--- After /gwq reset wiped the saved data: back to Full, unlocked, toggles
+-- After /goldwq reset wiped the saved data: back to Full, unlocked, toggles
 -- and lock icons matching the fresh settings.
 function UI.ResetState()
     if ns.Modes then ns.Modes.HideAll() end

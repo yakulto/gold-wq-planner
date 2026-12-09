@@ -16,24 +16,24 @@ Copy the `GoldWQPlanner` folder into `World of Warcraft\_retail_\Interface\AddOn
 
 | Command | Action |
 | --- | --- |
-| `/gwq` or `/goldwq` | Toggle the window |
-| `/gwq scan` | Scan world quests on this character now |
-| `/gwq reset` | Delete all stored data (asks first) |
-| `/gwq debug` | Log every quest on the Midnight maps and why it's kept or skipped, then show the log |
-| `/gwq log` | Show the debug log in a copyable window (`/gwq log clear` empties it) |
-| `/gwq warn <minutes>` | Warn (chat, on-screen, sound) when one of this character's planned quests expires within that many minutes (default 30; `0` = off) |
-| `/gwq timer` | Turn the quest timer window on/off |
-| `/gwq switch` | Turn the switch-alt alert on/off (on by default) |
-| `/gwq pause` | Pause / resume all reminders, alerts and the timer window (same as the **Pause** button) |
-| `/gwq route` | Waypoints for this character's quests until the next switch; again to clear (same as the **Route** button) |
-| `/gwq export` | Show your data as a string to copy, to use the addon on another machine |
-| `/gwq import` | Paste a string exported on another machine; it's merged with this machine's data |
-| `/gwq alert` | Turn the login reminder on/off: about 20 seconds after you log in, chat lists this character's urgent (Step 0) quests (on by default) |
-| `/gwq help` | List commands |
+| `/goldwq` or `/gwqp` | Toggle the window (`/gwqp` works in place of `/goldwq` in every command below) |
+| `/goldwq scan` | Scan world quests on this character now |
+| `/goldwq reset` | Delete all stored data (asks first) |
+| `/goldwq debug` | Log every quest on the Midnight maps and why it's kept or skipped, then show the log |
+| `/goldwq log` | Show the debug log in a copyable window (`/goldwq log clear` empties it) |
+| `/goldwq warn <minutes>` | Warn (chat, on-screen, sound) when one of this character's planned quests expires within that many minutes (default 30; `0` = off) |
+| `/goldwq timer` | Turn the quest timer window on/off |
+| `/goldwq switch` | Turn the switch-alt alert on/off (on by default) |
+| `/goldwq pause` | Pause / resume all reminders, alerts and the timer window (same as the **Pause** button) |
+| `/goldwq route` | Waypoints for this character's quests until the next switch; again to clear (same as the **Route** button) |
+| `/goldwq export` | Show your data as a string to copy, to use the addon on another machine |
+| `/goldwq import` | Paste a string exported on another machine; it's merged with this machine's data |
+| `/goldwq alert` | Turn the login reminder on/off: about 20 seconds after you log in, chat lists this character's urgent (Step 0) quests (on by default) |
+| `/goldwq help` | List commands |
 
 ## Sending a debug log
 
-1. Go to a Midnight zone (ideally one where you see the problem on the world map) and type `/gwq debug`.
+1. Go to a Midnight zone (ideally one where you see the problem on the world map) and type `/goldwq debug`.
 2. In the window that opens, click the text, press **Ctrl+A**, then **Ctrl+C**, and paste it into the chat.
 
 The log also records scans, skipped or empty scans, quest timings and addon errors as you play (last 500 lines). It's saved with the addon's data, so after a `/reload` or logout it's also in `World of Warcraft\_retail_\WTF\Account\<account>\SavedVariables\GoldWQPlanner.lua`.
@@ -50,9 +50,9 @@ An alt whose data is more than a day old shows **scanned 2d ago** (orange) in it
 
 On your current character, click a **zone row** for waypoints: with the TomTom addon, one per quest in route order; without it, a waypoint on the first quest of the run. A Tips line says when some quests' rewards are still loading (they join the plan once loaded).
 
-**Route** (Plan tab and Mini window, or `/gwq route`): waypoints for this character's quests up to the next switch, in walking order. Urgent quests come first; if another alt has urgent quests too, the route stops after yours (or after the soonest ones, when the switch alert would send you over early); otherwise it carries on through the rest of this character's plan. The first zone starts at the quest nearest to you. With TomTom you get one numbered waypoint per quest and the arrow on the first; without it, the game's map pin on the next quest. It follows your turn-ins, clears itself when it's time to switch, and only removes waypoints it added. Click again to clear.
+**Route** (Plan tab and Mini window, or `/goldwq route`): waypoints for this character's quests up to the next switch, in walking order. Urgent quests come first; if another alt has urgent quests too, the route stops after yours (or after the soonest ones, when the switch alert would send you over early); otherwise it carries on through the rest of this character's plan. The first zone starts at the quest nearest to you. With TomTom you get one numbered waypoint per quest and the arrow on the first; without it, the game's map pin on the next quest. It follows your turn-ins, clears itself when it's time to switch, and only removes waypoints it added. Click again to clear.
 
-**Another machine**: `/gwq export` shows a string with your alts, quests, timings, your own quest times, hidden quests and settings; copy it (Select all, Ctrl+C). On the other machine, `/gwq import`, paste (Ctrl+V) and click Import. It's merged, not overwritten: for each alt the newer scan wins, for each quest the newer sighting wins, timing averages keep the side with more samples, and settings come from the import. Window positions and the debug log stay local. (Copying `WTF\Account\<account>\SavedVariables\GoldWQPlanner.lua` while the game is closed also works, but replaces everything.)
+**Another machine**: `/goldwq export` shows a string with your alts, quests, timings, your own quest times, hidden quests and settings; copy it (Select all, Ctrl+C). On the other machine, `/goldwq import`, paste (Ctrl+V) and click Import. It's merged, not overwritten: for each alt the newer scan wins, for each quest the newer sighting wins, timing averages keep the side with more samples, and settings come from the import. Window positions and the debug log stay local. (Copying `WTF\Account\<account>\SavedVariables\GoldWQPlanner.lua` while the game is closed also works, but replaces everything.)
 
 Special Assignments show as "SA <name>" with "+N to unlock" when that alt still needs quests in the zone; hover for the full title. Rows you can click for a waypoint (your current character) have a map pin. Long times show as hours ("16h 43m"). The **Tips** section folds away with a click.
 
@@ -60,13 +60,13 @@ The rest of the **Plan** tab is your route, in order: "Step 1 — <alt>", then n
 
 An alt shows "No WQs seen (tick to add)" on the Alts tab until a scan on it sees a Midnight world quest or it has completed one. Ticking it forces it into the plan anyway. Scans are skipped inside instances; in places where the quest data doesn't load (some PvP areas) the alt shows "No data here - rescanning" and the addon retries and rescans on the next zone change.
 
-At the top right of the window, **Scan now** rescans (same as `/gwq scan`), and the **padlock** locks the window: while locked, Esc and other panels don't close it, it can't be dragged, and it reopens after `/reload` or login if it was open. Click the padlock again to unlock.
+At the top right of the window, **Scan now** rescans (same as `/goldwq scan`), and the **padlock** locks the window: while locked, Esc and other panels don't close it, it can't be dragged, and it reopens after `/reload` or login if it was open. Click the padlock again to unlock.
 
-**Display modes**: the **Full / Mini / Micro** buttons next to Scan now switch between the full window, a compact 320x320 window (this character's remaining quests in route order, click for a waypoint, Shift-click to set a time) and a one-line bar (`WQ 5 left · 4,045g · Next: Pandoh`, red `!` when this character has Step 0 work; hover for the next quests; left-click switches to Mini, right-click to Full — click "Micro" there to bring the bar back; Shift-click instead for a quick look that keeps the bar and stays in Micro mode; close it with the same Shift-click, Esc, the ✕, `/gwq`, or "Micro" in its toggle). `/gwq` opens or closes the current mode. Each mode remembers its own position; the padlock applies to all (the Micro bar is never closed by Esc and reopens after `/reload` even when unlocked).
+**Display modes**: the **Full / Mini / Micro** buttons next to Scan now switch between the full window, a compact 320x320 window (this character's remaining quests in route order, click for a waypoint, Shift-click to set a time) and a one-line bar (`WQ 5 left · 4,045g · Next: Pandoh`, red `!` when this character has Step 0 work; hover for the next quests; left-click switches to Mini, right-click to Full — click "Micro" there to bring the bar back; Shift-click instead for a quick look that keeps the bar and stays in Micro mode; close it with the same Shift-click, Esc, the ✕, `/goldwq`, or "Micro" in its toggle). `/goldwq` opens or closes the current mode. Each mode remembers its own position; the padlock applies to all (the Micro bar is never closed by Esc and reopens after `/reload` even when unlocked).
 
-**Pause** (not in the mood for gold WQs): the **Pause** button next to the tabs, or `/gwq pause`, turns off the login reminder, expiry warnings, switch alerts and the timer window until you click it again. The window titles say "(paused)" and the Plan's Tips line reminds you. Scanning and quest timing keep running, so the plan is up to date when you resume.
+**Pause** (not in the mood for gold WQs): the **Pause** button next to the tabs, or `/goldwq pause`, turns off the login reminder, expiry warnings, switch alerts and the timer window until you click it again. The window titles say "(paused)" and the Plan's Tips line reminds you. Scanning and quest timing keep running, so the plan is up to date when you resume.
 
-**Switch alert**: when the character you're on has no urgent (Step 0) quests left but other alts do, the addon tells you to switch, in chat and as an on-screen raid-warning message with a sound: who to log in, how many urgent quests on how many alts, when the first expires and how much urgent work is left ("Running out of time!" when it barely fits). It also tells you to switch while you still have urgent quests here, if they expire at least 1 hour after the other alts' urgent quests and those alts' work fits before yours run out. The message then adds what to come back for (e.g. 1h left on the other alts, 5h left here: do the 1h quest everywhere first). It repeats every 10 minutes while you stay on that character. When a character has nothing left at all, it says once who to log in next. `/gwq switch` turns it off.
+**Switch alert**: when the character you're on has no urgent (Step 0) quests left but other alts do, the addon tells you to switch, in chat and as an on-screen raid-warning message with a sound: who to log in, how many urgent quests on how many alts, when the first expires and how much urgent work is left ("Running out of time!" when it barely fits). It also tells you to switch while you still have urgent quests here, if they expire at least 1 hour after the other alts' urgent quests and those alts' work fits before yours run out. The message then adds what to come back for (e.g. 1h left on the other alts, 5h left here: do the 1h quest everywhere first). It repeats every 10 minutes while you stay on that character. When a character has nothing left at all, it says once who to log in next. `/goldwq switch` turns it off.
 
 **Next login**: the Plan tab, tooltips and a login chat message say which alt to log in next (the first other alt in plan order); when the current character has nothing left, the login message names it.
 
@@ -103,7 +103,7 @@ The addon times every Midnight world quest you do (gold or not; pet battles and 
 - Each quest keeps its own moving average (account-wide), weighted towards your last ~10 runs.
 - Each alt gets a speed factor (shown on the Alts tab, e.g. `0.8x` faster, `1.4x` slower) after 3 timed quests, so undergeared alts are planned with longer times.
 - Each quest's estimate comes from, best first: its own measured average; **your own time for it** (Shift-click a quest row on the Plan or Quests tab and type minutes; empty clears); **Minutes per long quest** for untimed elite / world boss / Special Assignment quests (default 10); your overall measured average (after 3 samples); then **Minutes per quest** (default 4). Rows estimated from Options are marked `*`; the tooltip says which source a quest uses.
-- **Quest timer window**: pops up while a world quest is being timed (after 5 seconds in its area, so flying over doesn't trigger it), one line per quest with a live timer (`1:23 / avg 2:10` once the quest has a measured average, scaled to this alt's speed; orange when slower), `paused` when you leave the area, `not timed` if it was already active at a loading screen, and the result (`recorded 1:17`, `too short`, `outlier`) for a few seconds after turn-in. Drag to move (when unlocked; click-through when locked). Turn it off in Options or with `/gwq timer`.
+- **Quest timer window**: pops up while a world quest is being timed (after 5 seconds in its area, so flying over doesn't trigger it), one line per quest with a live timer (`1:23 / avg 2:10` once the quest has a measured average, scaled to this alt's speed; orange when slower), `paused` when you leave the area, `not timed` if it was already active at a loading screen, and the result (`recorded 1:17`, `too short`, `outlier`) for a few seconds after turn-in. Drag to move (when unlocked; click-through when locked). Turn it off in Options or with `/goldwq timer`.
 - **Hide a quest**: the **Hide** button on a Quests tab row takes that quest out of the plan on every alt. It also doesn't count toward a Special Assignment's unlock in the plan (the game's own count still drops if you do it anyway). Hidden quests stay on the Quests tab, greyed out with "(hidden)", at the bottom; **Show** brings them back. Hiding sticks when the quest comes back another week, and the Plan's Tips line counts them ("hidden by you"). Hiding a Special Assignment hides its locked map-icon copy too.
 - **Quests tab, Avg time**: timed quests show their average and number of timed runs, e.g. `2m 21s (3)`. Untimed quests show the estimate in grey: `4m*` from Options, `~2m 30s` from your overall average, `5m (you)` for your own. Hover a row for its timing data (runs, average, fastest / slowest, last run and who did it, and what the plan uses for this character); click it to print the same to chat.
 - Samples under 15 seconds or over 45 minutes are ignored, as is a run more than 3x a quest's established average (AFK in the area). A quest that was already active at a login or `/reload` (or within 10 seconds of the loading screen), or running during a loading screen, is not timed. Neither is a quest whose objectives are already partly done when timing starts (you came back to it after a disconnect, `/reload` or logout away from its area), since only the rest would be timed.
@@ -133,7 +133,7 @@ See `CHANGELOG.md` for what changed in each version.
 ## Known limitations
 
 - Each alt must log in once (and again later) to record its world quest completions. The addon cannot read another character's quest flags.
-- Gold reward data loads asynchronously. Quests whose reward has not loaded yet are not planned until it does (the scanner retries a few times; `/gwq scan` retries on demand).
+- Gold reward data loads asynchronously. Quests whose reward has not loaded yet are not planned until it does (the scanner retries a few times; `/goldwq scan` retries on demand).
 - Completion and expiry times are estimates derived from the quest time left at scan time.
 - Nothing is scanned and the window cannot be opened during combat.
 - Map IDs for the Midnight zones are hard-coded in `Scanner.lua`, plus all child maps of Quel'Thalas. If Blizzard changes them, update `ZONE_MAPS`.

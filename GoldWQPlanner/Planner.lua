@@ -1213,7 +1213,7 @@ function Planner.Build(db, now)
     -- 3. advice
     local advice = plan.advice
     if s.paused then
-        advice[#advice + 1] = "Paused: no reminders, alerts or timer window. Click Pause again (or /gwq pause) to resume."
+        advice[#advice + 1] = "Paused: no reminders, alerts or timer window. Click Pause again (or /goldwq pause) to resume."
     end
     if #alts == 0 then
         advice[#advice + 1] = "No eligible alts yet. Log in on each alt (max level by default) so its world quests and completions get recorded."
@@ -1237,7 +1237,7 @@ function Planner.Build(db, now)
             pr.count, pr.count == 1 and "quest is" or "quests are")
     end
     if #cands == 0 and hidden == 0 then
-        advice[#advice + 1] = "No gold world quests known yet. Log in and run /gwq scan."
+        advice[#advice + 1] = "No gold world quests known yet. Log in and run /goldwq scan."
     end
 
     if totals.urgentQuestCount > 0 then

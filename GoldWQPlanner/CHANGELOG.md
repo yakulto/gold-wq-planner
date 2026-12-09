@@ -11,15 +11,16 @@
 - Normal world quests were never timed: they don't reliably send a "quest accepted" event when you enter the area, so every one was treated as "already active at a loading screen". Now only quests active when the loading screen ends are skipped.
 
 ### Changed
+- **Slash command is now `/goldwq`** (short: `/gwqp`): `/gwq` clashed with another addon, so it's no longer registered.
 - **Every Midnight world quest is timed**, not just gold ones (pet battles and profession quests excluded), so measured estimates replace the Options values much sooner, and time spent on non-gold quests no longer counts as travel.
 
 ### Added
-- **Route** (Plan tab, Mini window, `/gwq route`): waypoints for this character's quests up to the next switch, in walking order, starting at the quest nearest to you. TomTom: one per quest with the arrow on the first; without it, the game's map pin on the next quest. Follows turn-ins and clears itself at the switch. New file: restart the game once.
-- **Export / import** (`/gwq export`, `/gwq import`): move your data to another machine as a copy-paste string; imports merge (newer alt scans and quest sightings win, timing keeps more samples, settings from the import). New file: restart the game once.
-- **Pause** button (and `/gwq pause`) for when you're not in the mood: no reminders, alerts or timer window until you resume; scanning and timing continue.
-- **Switch alert**: when this character is done with its urgent quests but other alts still have some, a chat + on-screen raid warning + sound says who to switch to, how much urgent work is left and when the first quest expires (repeats every 10 min; `/gwq switch`). It also fires while this character still has urgent quests, if those expire at least 1 hour after the other alts' quests and the trip fits: do the soonest quests on every alt first, then come back (the alert names what to come back for). When a character has nothing left, it says who's next.
+- **Route** (Plan tab, Mini window, `/goldwq route`): waypoints for this character's quests up to the next switch, in walking order, starting at the quest nearest to you. TomTom: one per quest with the arrow on the first; without it, the game's map pin on the next quest. Follows turn-ins and clears itself at the switch. New file: restart the game once.
+- **Export / import** (`/goldwq export`, `/goldwq import`): move your data to another machine as a copy-paste string; imports merge (newer alt scans and quest sightings win, timing keeps more samples, settings from the import). New file: restart the game once.
+- **Pause** button (and `/goldwq pause`) for when you're not in the mood: no reminders, alerts or timer window until you resume; scanning and timing continue.
+- **Switch alert**: when this character is done with its urgent quests but other alts still have some, a chat + on-screen raid warning + sound says who to switch to, how much urgent work is left and when the first quest expires (repeats every 10 min; `/goldwq switch`). It also fires while this character still has urgent quests, if those expire at least 1 hour after the other alts' quests and the trip fits: do the soonest quests on every alt first, then come back (the alert names what to come back for). When a character has nothing left, it says who's next.
 - **Hide / Show a quest** on the Quests tab: hidden quests leave the plan on every alt and don't count toward Special Assignment unlocks in the plan; they stay listed, greyed out, to unhide.
-- **Quest timer window**: live timer while a world quest is being timed, its usual time, paused / not-timed states and the result at turn-in (`/gwq timer`, Options). New file: restart the game once.
+- **Quest timer window**: live timer while a world quest is being timed, its usual time, paused / not-timed states and the result at turn-in (`/goldwq timer`, Options). New file: restart the game once.
 - **Quests tab timing**: Avg time shows the number of timed runs, or the estimate in grey for untimed quests; hover a row for its timing data (fastest, slowest, last run, planned time for this character), click to print it to chat.
 - **Timing progress** on the Options tab: timed quests so far and how many more each average needs; the Plan's `*` legend says how many more the quest average needs.
 
@@ -28,7 +29,7 @@
 ### Added
 - **Display modes**: Full / Mini / Micro, toggled in the window. Mini shows this character's remaining quests; Micro is a one-line bar (click switches mode, Shift-click for a quick look that keeps the bar).
 - **Next login** line ("Finish here first, then log in …") in every mode, the tooltips and the login chat reminder.
-- **Expiry warning** while playing: chat, on-screen message and sound when one of this character's quests expires within 30 min (`/gwq warn <minutes>`, `0` = off).
+- **Expiry warning** while playing: chat, on-screen message and sound when one of this character's quests expires within 30 min (`/goldwq warn <minutes>`, `0` = off).
 - **Alt priority** on the Alts tab (High / Normal / Low; left-click raises, right-click lowers): high alts are planned first, low last; urgent quests still come first.
 - **World-boss filter** ("Exclude world bosses (group content)"), separate from the elite filter. Note: "Exclude elite quests" no longer hides world bosses — tick the new box if you hid them that way.
 - **Rescan on opening the world map** (it loads reward data), at most every 15 s.
@@ -40,13 +41,13 @@
 - **Per-quest times**: Shift-click a quest to set its minutes; a longer default for elite, world boss and Special Assignment quests.
 - **Measured travel**: zone-to-zone travel and login time learn from play.
 - **Routing**: each zone's quests ordered as a short walking path; the rest of an urgent quest's zone comes right after Step 0; sub-areas (Slayer's Rise, Val, Naigtal) count as part of their zone.
-- Login reminder for this character's urgent quests (`/gwq alert`).
+- Login reminder for this character's urgent quests (`/goldwq alert`).
 
 ### Fixed
 - Special Assignment unlock counts: read per character from the map tooltip, found under either stored copy of the assignment; world bosses don't count toward the unlock (confirmed for "Lair:" bosses; outdoor bosses per forum reports).
 - One zone split into two runs before records were refreshed.
-- Micro bar click and quick-look behaviour (underline, closing, `/gwq`).
+- Micro bar click and quick-look behaviour (underline, closing, `/goldwq`).
 
 ## 0.1.0
 
-- First version: gold world quest scanning across alts, account-wide storage, the plan with Step 0 (urgent), Special Assignments (incl. locked ones from map icons), faction/renown lock detection, measured quest times, ElvUI skin and DataText, debug log (`/gwq debug`, `/gwq log`).
+- First version: gold world quest scanning across alts, account-wide storage, the plan with Step 0 (urgent), Special Assignments (incl. locked ones from map icons), faction/renown lock detection, measured quest times, ElvUI skin and DataText, debug log (`/goldwq debug`, `/goldwq log`).

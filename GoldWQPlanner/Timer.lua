@@ -4,7 +4,7 @@
 -- of the area, "not timed" for quests that were already active at a loading
 -- screen, and the result for a few seconds after turn-in.
 -- Data comes from Timing.Snapshot and the TIMING_CHANGED / TIMING_RESULT
--- events. Settings: showTimer (Options, /gwq timer); position: ui.timer.
+-- events. Settings: showTimer (Options, /goldwq timer); position: ui.timer.
 local ADDON, ns = ...
 local Timer = {}
 ns.Timer = Timer
@@ -139,7 +139,7 @@ local function Create()
         GameTooltip:SetText("Quest timer", 1, 1, 1)
         GameTooltip:AddLine("Time in the quest area, pausing while you're outside it. "
             .. "Quests already active at a loading screen, or already partly done (half done) when you come back to them, aren't timed.", 0.8, 0.8, 0.8, true)
-        GameTooltip:AddLine("Drag to move (unlock first). /gwq timer turns it off.", 0.6, 0.6, 0.6, true)
+        GameTooltip:AddLine("Drag to move (unlock first). /goldwq timer turns it off.", 0.6, 0.6, 0.6, true)
         GameTooltip:Show()
     end)
     f:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -238,7 +238,7 @@ ns:RegisterCallback("DATA_UPDATED", function()
     if frame and frame:IsShown() then Timer.Refresh() end
 end)
 
--- /gwq timer
+-- /goldwq timer
 function Timer.Toggle()
     if not (ns.db and ns.db.settings) then return end
     ns.db.settings.showTimer = ns.Planner.GetSettings(ns.db).showTimer == false

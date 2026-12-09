@@ -216,7 +216,7 @@ local function Inspect(entry)
     return special and true or false, flags, title
 end
 
--- Returns: sawWorldQuest (bool), pendingReward (bool), reason (string, for /gwq debug)
+-- Returns: sawWorldQuest (bool), pendingReward (bool), reason (string, for /goldwq debug)
 local function ProcessEntry(entry, now, mapID)
     local id = entry.questID
     local special, flags, title = Inspect(entry)
@@ -768,7 +768,7 @@ function Scanner.Scan(reason, manual)
 end
 
 ---------------------------------------------------------------------------
--- /gwq debug: list every quest the client reports on the Midnight maps and
+-- /goldwq debug: list every quest the client reports on the Midnight maps and
 -- what the scanner does with it (also records it, like a normal scan).
 ---------------------------------------------------------------------------
 function Scanner.Debug()

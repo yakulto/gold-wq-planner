@@ -1,6 +1,6 @@
 -- Route.lua
 -- Waypoints for this character's quests up to the next switch (Plan "Route"
--- button, Mini "Route", /gwq route). With TomTom: one numbered waypoint per
+-- button, Mini "Route", /goldwq route). With TomTom: one numbered waypoint per
 -- quest and the arrow on the first; without it, the game's own map pin on
 -- the next quest. Follows the plan: a turn-in moves the route on, and it
 -- clears itself when the switch alert takes over (or nothing is left).

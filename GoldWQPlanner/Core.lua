@@ -415,7 +415,7 @@ local function LoginAlert()
             tostring(q.title), tostring(q.zone or "?"), ns.Planner.RewardText(q),
             ns.FormatTimeLeft((q.expiresAt or now) - now)))
     end
-    if #list > 3 then print(string.format("  ...and %d more. /gwq to see the plan.", #list - 3)) end
+    if #list > 3 then print(string.format("  ...and %d more. /goldwq to see the plan.", #list - 3)) end
 end
 ns.LoginAlert = LoginAlert
 
@@ -516,7 +516,7 @@ ns.SwitchCheck = SwitchCheck
 function ns.SetPaused(paused)
     if not (ns.db and ns.db.settings) then return end
     ns.db.settings.paused = paused and true or false
-    ns.print(paused and "Paused: no reminders, alerts or timer window. /gwq pause to resume."
+    ns.print(paused and "Paused: no reminders, alerts or timer window. /goldwq pause to resume."
         or "Resumed: reminders, alerts and the timer window are back.")
     if not paused then switchKey = nil end -- say where things stand again
     if ns.Timer then ns.Timer.Refresh() end
@@ -625,8 +625,9 @@ function GoldWQPlanner_OnAddonCompartmentLeave()
     if GameTooltip then GameTooltip:Hide() end
 end
 
-SLASH_GOLDWQPLANNER1 = "/gwq"
-SLASH_GOLDWQPLANNER2 = "/goldwq"
+-- not /gwq: another addon already uses it
+SLASH_GOLDWQPLANNER1 = "/goldwq"
+SLASH_GOLDWQPLANNER2 = "/gwqp"
 SlashCmdList["GOLDWQPLANNER"] = function(msg)
     local cmd = strlower(strtrim(msg or ""))
     if cmd == "" or cmd == "toggle" or cmd == "show" then
@@ -645,7 +646,7 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
             local cur = ns.Planner.GetSettings(ns.db).expiryWarnMinutes
             ns.print(cur > 0 and string.format("Expiry warning: %d min before this character's quests expire.", cur)
                 or "Expiry warning: off.")
-            if not n then print("  /gwq warn <minutes> to change, /gwq warn 0 to turn off") end
+            if not n then print("  /goldwq warn <minutes> to change, /goldwq warn 0 to turn off") end
         end
     elseif cmd == "alert" then
         local s = ns.db and ns.db.settings
@@ -677,19 +678,19 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
         ns.print("Debug log cleared.")
     else
         ns.print("commands:")
-        print("  /gwq - toggle the window")
-        print("  /gwq scan - scan world quests on this character now")
-        print("  /gwq reset - delete all stored data (asks first)")
-        print("  /gwq debug - log every quest on the Midnight maps and why it's kept or skipped, then show the log")
-        print("  /gwq log - show the debug log to copy (/gwq log clear empties it)")
-        print("  /gwq alert - turn the login reminder for urgent quests on/off")
-        print("  /gwq warn <minutes> - warn when this character's quests expire within that (0 = off)")
-        print("  /gwq timer - turn the quest timer window on/off")
-        print("  /gwq switch - turn the switch-alt alert on/off")
-        print("  /gwq pause - pause / resume all reminders, alerts and the timer window")
-        print("  /gwq route - waypoints for this character's quests until the next switch (again to clear)")
-        print("  /gwq export - copy your data to use the addon on another machine")
-        print("  /gwq import - paste data exported on another machine (merged with this one's)")
-        print("  /gwq help - this list")
+        print("  /goldwq - toggle the window")
+        print("  /goldwq scan - scan world quests on this character now")
+        print("  /goldwq reset - delete all stored data (asks first)")
+        print("  /goldwq debug - log every quest on the Midnight maps and why it's kept or skipped, then show the log")
+        print("  /goldwq log - show the debug log to copy (/goldwq log clear empties it)")
+        print("  /goldwq alert - turn the login reminder for urgent quests on/off")
+        print("  /goldwq warn <minutes> - warn when this character's quests expire within that (0 = off)")
+        print("  /goldwq timer - turn the quest timer window on/off")
+        print("  /goldwq switch - turn the switch-alt alert on/off")
+        print("  /goldwq pause - pause / resume all reminders, alerts and the timer window")
+        print("  /goldwq route - waypoints for this character's quests until the next switch (again to clear)")
+        print("  /goldwq export - copy your data to use the addon on another machine")
+        print("  /goldwq import - paste data exported on another machine (merged with this one's)")
+        print("  /goldwq help - this list")
     end
 end

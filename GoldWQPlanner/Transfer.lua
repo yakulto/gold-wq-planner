@@ -1,8 +1,8 @@
 -- Transfer.lua
 -- Export / import the addon's data as a copy-paste string, to use it on
 -- another machine (addons can't read or write files themselves).
---   /gwq export -> a window with the string to copy
---   /gwq import -> a window to paste it into; importing MERGES:
+--   /goldwq export -> a window with the string to copy
+--   /goldwq import -> a window to paste it into; importing MERGES:
 --     alts:    the newer scan wins (lastScan)
 --     quests:  the newer sighting wins (lastSeen); earliest firstSeen kept
 --     timing:  per average, the side with more samples
@@ -342,7 +342,7 @@ function Transfer.ShowExport()
     local w = Window()
     w.mode = "export"
     SetTitle(w, "Gold WQ Planner - export")
-    w.hint:SetText("Copy this (Select all, Ctrl+C) and on the other machine type /gwq import and paste it. "
+    w.hint:SetText("Copy this (Select all, Ctrl+C) and on the other machine type /goldwq import and paste it. "
         .. "It holds your alts, quests, timings and settings.")
     w.text = Transfer.Export(ns.db)
     w.edit:SetText(w.text)

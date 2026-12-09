@@ -319,7 +319,7 @@ local function CreateMini()
     scan:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("Scan now")
-        GameTooltip:AddLine("Rescans the world quests and this character's completions (same as /gwq scan).",
+        GameTooltip:AddLine("Rescans the world quests and this character's completions (same as /goldwq scan).",
             1, 1, 1, true)
         GameTooltip:Show()
     end)
@@ -334,7 +334,7 @@ local function CreateMini()
     route:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:AddLine(ns.Route and ns.Route.IsActive() and "Clear route" or "Route")
-        GameTooltip:AddLine("Waypoints for this character's quests until the next switch (same as /gwq route). "
+        GameTooltip:AddLine("Waypoints for this character's quests until the next switch (same as /goldwq route). "
             .. "Click again to clear.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
@@ -446,7 +446,7 @@ local function MicroTooltip(self)
     local reset = ns.ResetText()
     if reset then GameTooltip:AddLine(reset, 0.6, 0.8, 1) end
     GameTooltip:AddLine("Left-click: switch to Mini. Right-click: switch to Full. (Click \"Micro\" there to come back.)", 0.7, 0.7, 0.7)
-    GameTooltip:AddLine("Shift-click: quick look at Mini / Full (Shift-click again, Esc or /gwq to close); the bar stays.", 0.7, 0.7, 0.7)
+    GameTooltip:AddLine("Shift-click: quick look at Mini / Full (Shift-click again, Esc or /goldwq to close); the bar stays.", 0.7, 0.7, 0.7)
     GameTooltip:Show()
 end
 

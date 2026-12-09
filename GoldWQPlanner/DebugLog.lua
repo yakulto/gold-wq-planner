@@ -1,6 +1,6 @@
 -- DebugLog.lua
 -- A small persistent debug log (GoldWQPlannerDB.debugLog, last MAX_LINES
--- lines) plus a window to copy it from: /gwq log.
+-- lines) plus a window to copy it from: /goldwq log.
 -- The log also lands in WTF\Account\<account>\SavedVariables\GoldWQPlanner.lua
 -- after /reload or logout.
 local ADDON, ns = ...
