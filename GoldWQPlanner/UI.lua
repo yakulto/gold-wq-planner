@@ -544,34 +544,10 @@ local function StaleText(charKey)
     return nil
 end
 
--- TomTom waypoints this addon added (so the next click replaces them)
-local tomtomUIDs = {}
-
--- Zone run waypoints: with TomTom, one per quest in route order; without
--- it, Blizzard's single user waypoint on the first quest.
+-- Zone run waypoints (Route.lua): with TomTom, one per quest in route
+-- order; without it, the game's single map pin on the first quest.
 local function ZoneWaypoints(b)
-    local quests = {}
-    for _, q in ipairs(b.quests or {}) do
-        if q.mapID and q.x and q.y then quests[#quests + 1] = q end
-    end
-    if #quests == 0 then return end
-    local TT = _G.TomTom
-    if TT and TT.AddWaypoint then
-        if TT.RemoveWaypoint then
-            for _, uid in ipairs(tomtomUIDs) do pcall(TT.RemoveWaypoint, TT, uid) end
-        end
-        tomtomUIDs = {}
-        for i, q in ipairs(quests) do
-            local ok, uid = pcall(TT.AddWaypoint, TT, q.mapID, q.x, q.y, {
-                title = string.format("%d. %s", i, tostring(q.title)),
-                persistent = false, minimap = true, world = true,
-            })
-            if ok and uid then tomtomUIDs[#tomtomUIDs + 1] = uid end
-        end
-        ns.print(string.format("TomTom: %d waypoints for %s, in route order.", #tomtomUIDs, tostring(b.zone)))
-    else
-        SetWaypoint(quests[1])
-    end
+    if ns.Route then ns.Route.Zone(b) end
 end
 
 -- Collapse key for an alt row: regular steps use the charKey (kept from
@@ -942,6 +918,18 @@ local function BuildPlanPanel(parent)
         for k in pairs(e) do e[k] = nil end
         UI.Refresh()
     end)
+    p.route = smallButton("Route", -184, function() if ns.Route then ns.Route.Toggle() end end)
+    p.route:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine(ns.Route and ns.Route.IsActive() and "Clear route" or "Route")
+        GameTooltip:AddLine("Waypoints for this character's quests until the next switch, in walking order "
+            .. "(the first zone starts at the quest nearest to you). Follows your turn-ins and clears itself "
+            .. "when it's time to switch. With TomTom: one waypoint per quest; without: a map pin on the next one. "
+            .. "Same as /gwq route.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    p.route:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    UI.AddRouteButton(p.route)
     p.expandAll = smallButton("Expand all", -94, function()
         local c = GetCollapsed()
         for k in pairs(c) do c[k] = nil end
@@ -1893,6 +1881,16 @@ local function CreateMainFrame()
     frame:Hide()
     SelectTab(ns.db.ui.tab or 1)
     return frame
+end
+
+-- Route buttons (Plan tab, Mini) say whether a route is running.
+local routeButtons = {}
+function UI.AddRouteButton(b) routeButtons[#routeButtons + 1] = b; UI.UpdateRoute() end
+function UI.UpdateRoute()
+    local on = ns.Route and ns.Route.IsActive()
+    for _, b in ipairs(routeButtons) do
+        b:SetText(on and "|cff66dd66Route on|r" or "Route")
+    end
 end
 
 -- Pause button text and the window title follow the paused setting.

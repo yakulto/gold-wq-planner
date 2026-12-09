@@ -325,6 +325,22 @@ local function CreateMini()
     end)
     scan:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+    -- route: between the mode toggle (ends at 134) and Scan (starts at 220)
+    local route = skin("button", CreateFrame("Button", nil, f, "UIPanelButtonTemplate"))
+    route:SetSize(64, 18)
+    route:SetPoint("TOPLEFT", f, "TOPLEFT", 146, -44)
+    route:SetText("Route")
+    route:SetScript("OnClick", function() if ns.Route then ns.Route.Toggle() end end)
+    route:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine(ns.Route and ns.Route.IsActive() and "Clear route" or "Route")
+        GameTooltip:AddLine("Waypoints for this character's quests until the next switch (same as /gwq route). "
+            .. "Click again to clear.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    route:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    if ns.UI and ns.UI.AddRouteButton then ns.UI.AddRouteButton(route) end
+
     -- summary for this character
     f.summary = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.summary:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -70)

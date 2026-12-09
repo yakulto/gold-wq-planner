@@ -1166,6 +1166,60 @@ do
     eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "nothing sooner elsewhere: stay and finish")
 end
 
+-- RouteFor: this alt's quests up to the next switch
+do
+    local function ids(route)
+        local out = {}
+        for _, z in ipairs(route.zones) do
+            for _, q in ipairs(z.quests) do out[#out + 1] = q.questID end
+        end
+        return table.concat(out, ",")
+    end
+    -- one alt: urgent first, then the rest of its plan
+    local db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addQuest(db, 1, { gold = 500, hours = 3, zone = "Z1", mapID = 1 })
+    addQuest(db, 2, { gold = 300, hours = 40, zone = "Z2", mapID = 2 })
+    local r = P.RouteFor(P.Build(db, NOW), "A-R", NOW)
+    eq(ids(r), "1,2", "single alt: urgent then regular")
+    eq(r.count, 2, "count")
+    eq(r.switch, nil, "no switch due")
+    eq(#r.zones, 2, "two zones")
+    -- another alt needs the urgent quest too: stop after it
+    addChar(db, "B-R", { level = 90 })
+    local plan = P.Build(db, NOW)
+    r = P.RouteFor(plan, "A-R", NOW)
+    eq(ids(r), "1", "other alt has urgent work: route ends after A's urgent quest")
+    check(r.switch and r.switch.kind == "urgent" and r.switch.nextKey == "B-R", "then switch to B")
+    -- early switch: 1h quest everywhere first, the 5h one later
+    db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    addChar(db, "B-R", { level = 90 })
+    addQuest(db, 1, { gold = 500, hours = 1, zone = "Z1", mapID = 1 })
+    addQuest(db, 2, { gold = 500, hours = 5, zone = "Z2", mapID = 2 })
+    plan = P.Build(db, NOW)
+    r = P.RouteFor(plan, "A-R", NOW)
+    eq(ids(r), "1", "early switch: only the 1h quest")
+    check(r.switch and r.switch.early and r.switch.nextKey == "B-R", "then early switch to B")
+    -- after the 1h quest: nothing until the switch
+    db.chars["A-R"].completed[1] = NOW + H
+    r = P.RouteFor(P.Build(db, NOW), "A-R", NOW)
+    eq(r.count, 0, "1h quest done: empty route")
+    check(r.now and r.now.early and r.now.nextKey == "B-R", "switch to B first")
+    -- back on A after B is done: the 5h quest
+    db.chars["B-R"].completed[1] = NOW + H
+    r = P.RouteFor(P.Build(db, NOW), "A-R", NOW)
+    eq(ids(r):sub(1, 1), "2", "back on A: the 5h quest")
+    -- rows keep their positions for waypoints
+    db = newDB()
+    addChar(db, "A-R", { level = 90 })
+    local q = addQuest(db, 7, { zone = "Z1", mapID = 1 })
+    q.x, q.y, q.wpMapID = 0.4, 0.6, 1
+    r = P.RouteFor(P.Build(db, NOW), "A-R", NOW)
+    local row = r.zones[1] and r.zones[1].quests[1]
+    check(row and row.x == 0.4 and row.y == 0.6 and row.mapID == 1, "route rows carry x/y/mapID")
+end
+
 -- Paused ("not in the mood"): the plan still builds, with a Tips line
 do
     local db = newDB({ paused = true })

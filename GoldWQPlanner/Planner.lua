@@ -249,7 +249,7 @@ function Planner.ExpiringFor(plan, charKey, now, secs)
 end
 
 -- This alt's Step 0 quests for the login reminder, soonest first:
--- { {title, zone, gold, special, expiresAt}, ... }
+-- { {questID, title, zone, gold, special, expiresAt}, ... }
 function Planner.UrgentFor(plan, charKey)
     local out = {}
     for _, step in ipairs((plan and plan.urgent and plan.urgent.steps) or {}) do
@@ -257,7 +257,7 @@ function Planner.UrgentFor(plan, charKey)
             for _, b in ipairs(step.bundles or {}) do
                 if not b.later then
                     for _, q in ipairs(b.quests or {}) do
-                        out[#out + 1] = { title = q.title, zone = b.zone, gold = q.gold,
+                        out[#out + 1] = { questID = q.questID, title = q.title, zone = b.zone, gold = q.gold,
                                           special = q.special, expiresAt = q.expiresAt }
                     end
                 end
@@ -280,8 +280,10 @@ end
 --     do the soonest ones everywhere first, come back for these later.
 Planner.EARLY_SWITCH_GAP = 3600 -- other alts' quests must expire >= 1h sooner
 
-function Planner.SwitchAdvice(plan, charKey, now)
-    local mine = Planner.UrgentFor(plan, charKey)
+-- mine (optional): this character's urgent quests still to do, soonest
+-- first (default: all of them); RouteFor asks "what if these were left".
+function Planner.SwitchAdvice(plan, charKey, now, mine)
+    mine = mine or Planner.UrgentFor(plan, charKey)
     -- with urgent quests left here, only quests expiring well before ours count
     local before = nil
     if #mine > 0 then
@@ -334,6 +336,62 @@ function Planner.SwitchAdvice(plan, charKey, now)
                  quests = nxt.quests, gold = nxt.gold }
     end
     return nil
+end
+
+-- This character's quests up to the next switch, in plan (walking) order:
+-- { zones = { {zone, mapID, quests = { plan quest rows }} }, count,
+--   switch = SwitchAdvice once they're done (nil: none due), now = advice
+--   right now when the route is empty (switch first) }
+-- Urgent quests come first. If another alt has urgent work, the route ends
+-- after this alt's urgent quests (or earlier, where an early switch would
+-- start); otherwise it carries on into this alt's regular steps.
+function Planner.RouteFor(plan, charKey, now)
+    local mine = Planner.UrgentFor(plan, charKey)
+    local take, cut = {}, #mine
+    -- first point where SwitchAdvice would say "switch now"
+    for k = 1, #mine do
+        local rest = {}
+        for i = k, #mine do rest[#rest + 1] = mine[i] end
+        if Planner.SwitchAdvice(plan, charKey, now, rest) then cut = k - 1; break end
+    end
+    for i = 1, cut do take[mine[i].questID] = true end
+    local switch
+    if cut < #mine then
+        local rest = {}
+        for i = cut + 1, #mine do rest[#rest + 1] = mine[i] end
+        switch = Planner.SwitchAdvice(plan, charKey, now, rest)
+    else
+        switch = Planner.SwitchAdvice(plan, charKey, now, {})
+    end
+    local regular = cut == #mine and not (switch and switch.kind == "urgent")
+    local route = { zones = {}, count = 0, switch = switch }
+    local seen = {}
+    local function scan(steps, all)
+        for _, step in ipairs(steps or {}) do
+            if step.charKey == charKey then
+                for _, b in ipairs(step.bundles or {}) do
+                    if not b.later then
+                        local z
+                        for _, q in ipairs(b.quests or {}) do
+                            if (all or take[q.questID]) and not seen[q.questID] then
+                                seen[q.questID] = true
+                                if not z then
+                                    z = { zone = b.zone, mapID = b.mapID, quests = {} }
+                                    route.zones[#route.zones + 1] = z
+                                end
+                                z.quests[#z.quests + 1] = q
+                                route.count = route.count + 1
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    scan(plan and plan.urgent and plan.urgent.steps, false)
+    if regular then scan(plan and plan.steps, true) end
+    if route.count == 0 then route.now = Planner.SwitchAdvice(plan, charKey, now) end
+    return route
 end
 
 -- Minutes -> "45 min" or "16h 43m" (no leading "~").

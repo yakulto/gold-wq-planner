@@ -660,6 +660,8 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
         if ns.Transfer then ns.Transfer.ShowImport() end
     elseif cmd == "pause" then
         ns.SetPaused(not ns.IsPaused())
+    elseif cmd == "route" then
+        if ns.Route then ns.Route.Toggle() end
     elseif cmd == "switch" then
         local s = ns.db and ns.db.settings
         if s then
@@ -685,6 +687,7 @@ SlashCmdList["GOLDWQPLANNER"] = function(msg)
         print("  /gwq timer - turn the quest timer window on/off")
         print("  /gwq switch - turn the switch-alt alert on/off")
         print("  /gwq pause - pause / resume all reminders, alerts and the timer window")
+        print("  /gwq route - waypoints for this character's quests until the next switch (again to clear)")
         print("  /gwq export - copy your data to use the addon on another machine")
         print("  /gwq import - paste data exported on another machine (merged with this one's)")
         print("  /gwq help - this list")

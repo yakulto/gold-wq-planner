@@ -24,9 +24,8 @@ Copy the `GoldWQPlanner` folder into `World of Warcraft\_retail_\Interface\AddOn
 | `/gwq warn <minutes>` | Warn (chat, on-screen, sound) when one of this character's planned quests expires within that many minutes (default 30; `0` = off) |
 | `/gwq timer` | Turn the quest timer window on/off |
 | `/gwq switch` | Turn the switch-alt alert on/off (on by default) |
-| `/gwq pause` | Pause / resume all reminders, alerts and the timer window (same as the **Another machine**: `/gwq export` shows a string with your alts, quests, timings, your own quest times, hidden quests and settings; copy it (Select all, Ctrl+C). On the other machine, `/gwq import`, paste (Ctrl+V) and click Import. It's merged, not overwritten: for each alt the newer scan wins, for each quest the newer sighting wins, timing averages keep the side with more samples, and settings come from the import. Window positions and the debug log stay local. (Copying `WTF\Account\<account>\SavedVariables\GoldWQPlanner.lua` while the game is closed also works, but replaces everything.)
-
-**Pause** button) |
+| `/gwq pause` | Pause / resume all reminders, alerts and the timer window (same as the **Pause** button) |
+| `/gwq route` | Waypoints for this character's quests until the next switch; again to clear (same as the **Route** button) |
 | `/gwq export` | Show your data as a string to copy, to use the addon on another machine |
 | `/gwq import` | Paste a string exported on another machine; it's merged with this machine's data |
 | `/gwq alert` | Turn the login reminder on/off: about 20 seconds after you log in, chat lists this character's urgent (Step 0) quests (on by default) |
@@ -50,6 +49,10 @@ The totals line also shows **Today: …g from N quests**: gold from gold world q
 An alt whose data is more than a day old shows **scanned 2d ago** (orange) in its row's Quests column: its plan may still list quests it already did or can't do until it logs in again.
 
 On your current character, click a **zone row** for waypoints: with the TomTom addon, one per quest in route order; without it, a waypoint on the first quest of the run. A Tips line says when some quests' rewards are still loading (they join the plan once loaded).
+
+**Route** (Plan tab and Mini window, or `/gwq route`): waypoints for this character's quests up to the next switch, in walking order. Urgent quests come first; if another alt has urgent quests too, the route stops after yours (or after the soonest ones, when the switch alert would send you over early); otherwise it carries on through the rest of this character's plan. The first zone starts at the quest nearest to you. With TomTom you get one numbered waypoint per quest and the arrow on the first; without it, the game's map pin on the next quest. It follows your turn-ins, clears itself when it's time to switch, and only removes waypoints it added. Click again to clear.
+
+**Another machine**: `/gwq export` shows a string with your alts, quests, timings, your own quest times, hidden quests and settings; copy it (Select all, Ctrl+C). On the other machine, `/gwq import`, paste (Ctrl+V) and click Import. It's merged, not overwritten: for each alt the newer scan wins, for each quest the newer sighting wins, timing averages keep the side with more samples, and settings come from the import. Window positions and the debug log stay local. (Copying `WTF\Account\<account>\SavedVariables\GoldWQPlanner.lua` while the game is closed also works, but replaces everything.)
 
 Special Assignments show as "SA <name>" with "+N to unlock" when that alt still needs quests in the zone; hover for the full title. Rows you can click for a waypoint (your current character) have a map pin. Long times show as hours ("16h 43m"). The **Tips** section folds away with a click.
 

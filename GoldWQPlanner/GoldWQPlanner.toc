@@ -4,7 +4,7 @@
 ## Author: you
 ## Version: 0.2.0
 ## SavedVariables: GoldWQPlannerDB
-## OptionalDeps: ElvUI
+## OptionalDeps: ElvUI, TomTom
 ## IconTexture: Interface\Icons\INV_Misc_Coin_02
 ## AddonCompartmentFunc: GoldWQPlanner_OnAddonCompartmentClick
 ## AddonCompartmentFuncOnEnter: GoldWQPlanner_OnAddonCompartmentEnter
@@ -19,4 +19,5 @@ UI.lua
 Modes.lua
 Timer.lua
 Transfer.lua
+Route.lua
 ElvUI.lua
