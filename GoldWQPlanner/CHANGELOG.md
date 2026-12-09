@@ -27,7 +27,7 @@
 - **Display modes**: Full / Mini / Micro, toggled in the window. Mini shows this character's remaining quests; Micro is a one-line bar (click switches mode, Shift-click for a quick look that keeps the bar).
 - **Next login** line ("Finish here first, then log in …") in every mode, the tooltips and the login chat reminder.
 - **Expiry warning** while playing: chat, on-screen message and sound when one of this character's quests expires within 30 min (`/gwq warn <minutes>`, `0` = off).
-- **Alt priority** on the Alts tab (`^` high, `-` normal, `v` low): high alts are planned first, low last; urgent quests still come first.
+- **Alt priority** on the Alts tab (High / Normal / Low; left-click raises, right-click lowers): high alts are planned first, low last; urgent quests still come first.
 - **World-boss filter** ("Exclude world bosses (group content)"), separate from the elite filter. Note: "Exclude elite quests" no longer hides world bosses — tick the new box if you hid them that way.
 - **Rescan on opening the world map** (it loads reward data), at most every 15 s.
 - **Lighter scans**: a full scan of all Midnight maps at login, on manual scans, on zone changes and every 10 min; quick scans in between check only maps that had quests.

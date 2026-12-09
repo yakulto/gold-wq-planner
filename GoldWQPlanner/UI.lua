@@ -1312,36 +1312,45 @@ local function CreateAltRow(parent)
         return f
     end
     r.name = fs(30, 112, "LEFT")
-    r.level = fs(146, 28, "RIGHT")
-    r.age = fs(208, 64, "LEFT")
+    r.level = fs(146, 24, "RIGHT")
+    r.age = fs(218, 56, "LEFT")
     r.remaining = fs(276, 80, "RIGHT")
     r.speed = fs(362, 40, "RIGHT")
     r.status = fs(410, 140, "LEFT")
 
-    -- priority: click cycles normal -> high -> low -> normal
+    -- priority: left-click raises (Low -> Normal -> High), right-click lowers
+    local PRIO_UP = { low = "normal", normal = "high", high = "high" }
+    local PRIO_DOWN = { high = "normal", normal = "low", low = "low" }
+    local function ShowPrioTip(self)
+        local c = r.data and ns.db.chars[r.data.key]
+        local cur = (c and c.priority) or "normal"
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Priority: " .. cur:sub(1, 1):upper() .. cur:sub(2), 1, 1, 1)
+        GameTooltip:AddLine("High alts are planned before others, Low after (urgent quests still come first).",
+            0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine("Left-click: raise. Right-click: lower.", 0.4, 0.87, 0.4)
+        GameTooltip:Show()
+    end
     r.prio = CreateFrame("Button", nil, r)
-    r.prio:SetSize(22, 16)
-    r.prio:SetPoint("LEFT", r, "LEFT", 180, 0)
+    r.prio:SetSize(40, 16)
+    r.prio:SetPoint("LEFT", r, "LEFT", 174, 0)
+    r.prio:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    r.prio:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
     r.prio.text = r.prio:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     r.prio.text:SetAllPoints()
     r.prio.text:SetJustifyH("CENTER")
-    r.prio:SetScript("OnClick", function()
+    r.prio:SetScript("OnClick", function(self, button)
         local d = r.data
         local c = d and ns.db.chars[d.key]
         if c then
-            if c.priority == "high" then c.priority = "low"
-            elseif c.priority == "low" then c.priority = nil
-            else c.priority = "high" end
+            local cur = c.priority or "normal"
+            local nxt = (button == "RightButton" and PRIO_DOWN or PRIO_UP)[cur] or "normal"
+            c.priority = (nxt ~= "normal") and nxt or nil
             ns:Fire("DATA_UPDATED")
+            if GameTooltip:IsOwned(self) then ShowPrioTip(self) end
         end
     end)
-    r.prio:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Priority: High / Normal / Low", 1, 1, 1)
-        GameTooltip:AddLine("High alts are planned before others, low after (urgent quests still come first). Click to change.",
-            0.8, 0.8, 0.8, true)
-        GameTooltip:Show()
-    end)
+    r.prio:SetScript("OnEnter", ShowPrioTip)
     r.prio:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     local function button(x, text, onClick)
@@ -1400,13 +1409,13 @@ local function UpdateAltRow(r, d)
     SetColor(r.status, d.ok and COLOR_WHITE or COLOR_GREY)
     r.reset:SetShown(c.include ~= nil)
     if c.priority == "high" then
-        r.prio.text:SetText("^")
+        r.prio.text:SetText("High")
         SetColor(r.prio.text, COLOR_GREEN)
     elseif c.priority == "low" then
-        r.prio.text:SetText("v")
+        r.prio.text:SetText("Low")
         SetColor(r.prio.text, { 1, 0.5, 0.2 })
     else
-        r.prio.text:SetText("-")
+        r.prio.text:SetText("Normal")
         SetColor(r.prio.text, COLOR_GREY)
     end
 end
@@ -1428,9 +1437,9 @@ local function BuildAltsPanel(parent)
     local hdr = CreateHeaderRow(p, {
         { 0, 28, "CENTER", "Use" },
         { 30, 112, "LEFT", "Character" },
-        { 146, 28, "RIGHT", "Lv" },
-        { 178, 26, "CENTER", "Prio" },
-        { 208, 64, "LEFT", "Last scan" },
+        { 146, 24, "RIGHT", "Lv" },
+        { 174, 40, "CENTER", "Priority" },
+        { 218, 56, "LEFT", "Last scan" },
         { 276, 80, "RIGHT", "Gold left" },
         { 362, 40, "RIGHT", "Speed" },
         { 410, 140, "LEFT", "Status" },

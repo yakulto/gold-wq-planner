@@ -120,7 +120,7 @@ Some world quests only show for some characters (for example faction-gated quest
 
 ## More options
 
-- **Alt priority** (Alts tab, `^` / `-` / `v`): high alts are planned before others, low after. Urgent (Step 0) work still comes first.
+- **Alt priority** (Alts tab, High / Normal / Low; left-click raises, right-click lowers): high alts are planned before others, low after. Urgent (Step 0) work still comes first.
 - **Exclude world bosses (group content)** (Options): hides world bosses separately from elite quests.
 - **World bosses** don't count toward a Special Assignment unlock: confirmed for "Lair:" bosses, and forum reports say outdoor bosses don't either (not yet confirmed in-game).
 - **Scanning**: a full scan of all Midnight maps runs at login, on Scan now, on zone changes and every 10 minutes; in between, quick scans only check maps that had quests. Opening the world map also rescans (it loads reward data).
