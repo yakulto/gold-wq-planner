@@ -123,6 +123,7 @@ Some world quests only show for some characters (for example faction-gated quest
 
 ## More options
 
+- **Daily budget** (Options, "Daily budget in minutes"; 0 = unlimited): how much time you have for gold WQs today. The plan fills it in order (urgent first, then best gold per minute); everything past it is marked **later** and left out of the totals, the next-login line and the route. Urgent quests that don't fit are flagged "will expire - over budget", and the Tips line says how many quests and how much gold that is.
 - **Alt priority** (Alts tab, High / Normal / Low; left-click raises, right-click lowers): high alts are planned before others, low after. Urgent (Step 0) work still comes first.
 - **Exclude world bosses (group content)** (Options): hides world bosses separately from elite quests.
 - **World bosses** don't count toward a Special Assignment unlock: confirmed for "Lair:" bosses, and forum reports say outdoor bosses don't either (not yet confirmed in-game).
