@@ -15,6 +15,7 @@
 - **Every Midnight world quest is timed**, not just gold ones (pet battles and profession quests excluded), so measured estimates replace the Options values much sooner, and time spent on non-gold quests no longer counts as travel.
 
 ### Added
+- **Time today** (Plan tab **Time** button, `/goldwq time`; asked at the first login each day): 30m / 1h / 2h / 3h, until a clock time, no limit or same as yesterday. Stored as an end time, so the plan counts down as you play; "Time's up for today" when it runs out. The fixed daily budget still applies on days you don't pick one. New file: restart the game once.
 - **Route** (Plan tab, Mini window, `/goldwq route`): waypoints for this character's quests up to the next switch, in walking order, starting at the quest nearest to you. TomTom: one per quest with the arrow on the first; without it, the game's map pin on the next quest. Follows turn-ins and clears itself at the switch. New file: restart the game once.
 - **Export / import** (`/goldwq export`, `/goldwq import`): move your data to another machine as a copy-paste string; imports merge (newer alt scans and quest sightings win, timing keeps more samples, settings from the import). New file: restart the game once.
 - **Pause** button (and `/goldwq pause`) for when you're not in the mood: no reminders, alerts or timer window until you resume; scanning and timing continue.

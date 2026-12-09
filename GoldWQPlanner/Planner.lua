@@ -31,6 +31,7 @@ local DEFAULT_SETTINGS = {
     showTimer = true,          -- pop-out window while a quest is being timed
     switchAlert = true,        -- tell you to switch alts when this one is done (urgent first)
     paused = false,            -- "not in the mood": no reminders, alerts or timer window
+    askBudget = true,          -- ask how much time you have, first login each day
 }
 Planner.DEFAULT_SETTINGS = DEFAULT_SETTINGS
 
@@ -152,6 +153,104 @@ function Planner.RecordProgress(db, now, nextResetAt, copper)
     end
     p.gold = (p.gold or 0) + (copper or 0)
     p.quests = (p.quests or 0) + 1
+end
+
+-- Today's time (db.today, set from the daily prompt). Every choice is an
+-- end time, so the budget counts down as you play:
+--   { untilAt = ts } until then; { none = true } no limit today.
+-- resetAt = the daily reset it was set for; it lapses after that.
+-- db.todayLast keeps the choice itself for "Same as yesterday".
+function Planner.TodayValid(db, now)
+    local t = db and db.today
+    return type(t) == "table" and type(t.resetAt) == "number" and now < t.resetAt and t or nil
+end
+
+-- choice: { kind = "mins", mins } | { kind = "until", at } | { kind = "none" }
+function Planner.SetToday(db, now, resetAt, choice)
+    local t = { resetAt = resetAt, setAt = now }
+    if choice.kind == "none" then
+        t.none = true
+    elseif choice.kind == "mins" then
+        t.untilAt = now + (choice.mins or 0) * 60
+    elseif choice.kind == "until" then
+        t.untilAt = choice.at
+    else
+        return nil
+    end
+    db.today = t
+    -- "Same as yesterday": an "until" keeps its clock time (seconds into the day)
+    local last = { kind = choice.kind, mins = choice.mins }
+    if choice.kind == "until" and choice.at then last.clock = choice.clock end
+    db.todayLast = last
+    return t
+end
+
+-- "22:30", "2230", "22", "10:30pm", "10pm" -> hour, minute (24h), and
+-- whether it could be either half of the day (1-11 with no am/pm), or nil.
+function Planner.ParseClock(text)
+    if type(text) ~= "string" then return nil end
+    local t = text:lower():gsub("%s+", "")
+    local ampm
+    t, ampm = t:gsub("([ap])%.?m?%.?$", "%1"), nil
+    local suffix = t:match("([ap])$")
+    if suffix then t = t:sub(1, -2); ampm = suffix end
+    local h, m = t:match("^(%d%d?)[:%.h](%d%d)$")
+    if not h then
+        local digits = t:match("^(%d+)$")
+        if digits and #digits <= 2 then h, m = digits, "0"
+        elseif digits and (#digits == 3 or #digits == 4) then h, m = digits:sub(1, -3), digits:sub(-2) end
+    end
+    h, m = tonumber(h), tonumber(m)
+    if not h or not m or m > 59 then return nil end
+    if ampm then
+        if h < 1 or h > 12 then return nil end
+        if ampm == "a" and h == 12 then h = 0 elseif ampm == "p" and h < 12 then h = h + 12 end
+    end
+    if h > 23 then return nil end
+    return h, m, (not ampm and h >= 1 and h < 12)
+end
+
+-- Next time the local clock shows h:m, within 12 hours from now: today; if
+-- that's past and the time could be either half of the day (ambiguous:
+-- "10:30" at 20:00), the evening one; else tomorrow (01:00 typed late at
+-- night). nil when that's more than 12 hours away (a time just passed).
+function Planner.ClockTarget(now, h, m, dateFn, timeFn, ambiguous)
+    dateFn = dateFn or date or os.date
+    timeFn = timeFn or time or os.time
+    local t = dateFn("*t", now)
+    t.hour, t.min, t.sec = h, m, 0
+    local at = timeFn(t)
+    if at <= now and ambiguous and h < 12 then
+        t.hour = h + 12
+        at = timeFn(t)
+        t.hour = h
+    end
+    if at <= now then
+        t.day = t.day + 1
+        at = timeFn(t)
+    end
+    if at - now > 12 * 3600 then return nil end
+    return at
+end
+
+-- Minutes the plan may use now (0 = unlimited) and what it's based on:
+-- { source = "today" | "fixed" | nil, untilAt, none, left (minutes), timeUp }
+function Planner.BudgetNow(db, s, now)
+    local t = Planner.TodayValid(db, now)
+    if t then
+        if t.none then return 0, { source = "today", none = true } end
+        if type(t.untilAt) == "number" then
+            local left = (t.untilAt - now) / 60
+            if left <= 0 then
+                -- tiny but non-zero: everything is "later"
+                return 0.001, { source = "today", untilAt = t.untilAt, left = 0, timeUp = true }
+            end
+            return left, { source = "today", untilAt = t.untilAt, left = left }
+        end
+    end
+    local fixed = s.dailyBudgetMinutes or 0
+    if fixed > 0 then return fixed, { source = "fixed", left = fixed } end
+    return 0, {}
 end
 
 -- Alts in the order the plan visits them: Step 0 first, then the regular
@@ -908,7 +1007,7 @@ function Planner.Build(db, now)
     local mpq = s.minutesPerQuest
     local travel = Planner.TravelMinutes(db, s)
     local loginCost = Planner.LoginMinutes(db, s)
-    local budget = s.dailyBudgetMinutes
+    local budget, budgetInfo = Planner.BudgetNow(db, s, now)
 
     local alts = EligibleAlts(db, s)
     local cands = Planner.Candidates(db, now, s)
@@ -922,7 +1021,7 @@ function Planner.Build(db, now)
     }
     -- plan.urgent = "Step 0": every expiring quest, grouped by the alt that
     -- still needs it. Those quests are not repeated in plan.steps.
-    local plan = { steps = {}, urgent = { steps = {} }, totals = totals, advice = {} }
+    local plan = { steps = {}, urgent = { steps = {} }, totals = totals, advice = {}, budget = budgetInfo }
 
     -- 1. bundles: one per (alt, zone, run) with the quests that alt has not
     --    done. Urgent quests get their own "urgent run" bundle per zone.
@@ -1146,6 +1245,12 @@ function Planner.Build(db, now)
         -- budget
         local cost = b.minutes + (loggedIn[key] and 0 or loginCost)
         local later = budget > 0 and (spent + cost > budget)
+        -- today's time counts down while you play: don't cut off the zone
+        -- you're in partway (it may run over if it started in time)
+        if later and budgetInfo.source == "today" and not budgetInfo.timeUp and spent < budget
+            and key == hereChar and hereKey ~= nil and b.zoneKey == hereKey then
+            later = false
+        end
 
         local section = b.urgentRun and plan.urgent.steps or plan.steps
         local sk = (b.urgentRun and "u|" or "n|") .. key
@@ -1169,6 +1274,7 @@ function Planner.Build(db, now)
         if later then
             step.goldLater = step.goldLater + b.gold
             totals.goldLater = totals.goldLater + b.gold
+            totals.laterQuests = (totals.laterQuests or 0) + #b.quests
             if b.urgent then
                 for _, q in ipairs(b.quests) do
                     if q.urgent then totals.overBudgetQuests = totals.overBudgetQuests + 1 end
@@ -1282,8 +1388,22 @@ function Planner.Build(db, now)
         end
     end
 
-    if budget > 0 and totals.allGold > 0 then
-        local line = string.format("Within your %d-min budget: ~%s.", Round(budget), GoldText(totals.gold))
+    if budgetInfo.timeUp then
+        local n = totals.laterQuests or 0
+        local line = "Time's up for today."
+        if n > 0 then
+            line = line .. string.format(" %d %s (~%s) still open", n, n == 1 and "quest" or "quests",
+                GoldText(totals.goldLater))
+            if totals.overBudgetQuests > 0 then
+                line = line .. string.format(", %d urgent", totals.overBudgetQuests)
+            end
+            line = line .. "."
+        end
+        advice[#advice + 1] = line .. " Click Time (or /goldwq time) for more."
+    elseif budget > 0 and totals.allGold > 0 then
+        local line = budgetInfo.source == "today"
+            and string.format("Within your ~%s left today: ~%s.", Planner.FormatMinutes(budget), GoldText(totals.gold))
+            or string.format("Within your %d-min budget: ~%s.", Round(budget), GoldText(totals.gold))
         if totals.goldLater <= 0 then
             line = line .. " Everything fits."
         elseif totals.overBudgetQuests > 0 then

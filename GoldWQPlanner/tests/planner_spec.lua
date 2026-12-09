@@ -261,6 +261,118 @@ do
     check(adviceHas(plan, "expire unfinished"), "advice warns about expiring quests")
 end
 
+-- 7b. today's time: an end time that counts down, replaces the fixed budget
+do
+    -- costs: urgent zone = 4 + 3 = 7, +2 login = 9; other zone = 7
+    local db = newDB({ dailyBudgetMinutes = 60 })
+    addChar(db, "A-R")
+    addQuest(db, 1, { gold = 100, hours = 2, mapID = 1, zone = "Urgent" })
+    addQuest(db, 2, { gold = 100, hours = 72, mapID = 2, zone = "Slow" })
+    local reset = NOW + 10 * H
+    -- 10 minutes from now: only the urgent zone fits
+    P.SetToday(db, NOW, reset, { kind = "mins", mins = 10 })
+    eq(db.today.untilAt, NOW + 600, "10m -> end time")
+    local plan = P.Build(db, NOW)
+    local b = stepFor(plan, "A-R").bundles
+    check(b[1].later == false and b[2].later == true, "today's 10 min replace the fixed 60")
+    eq(plan.budget.source, "today", "plan says it's today's time")
+    check(adviceHas(plan, "left today"), "advice: left today")
+    -- 5 minutes later only 5 are left: nothing fits now
+    plan = P.Build(db, NOW + 300)
+    b = stepFor(plan, "A-R").bundles
+    check(b[1].later and b[1].overBudget, "counts down: urgent no longer fits")
+    -- after the end time: time's up
+    plan = P.Build(db, NOW + 700)
+    check(plan.budget.timeUp, "time's up after the end time")
+    eq(plan.totals.gold, 0, "nothing planned when time's up")
+    eq(plan.totals.laterQuests, 2, "both quests later")
+    check(adviceHas(plan, "Time's up"), "advice: time's up")
+    eq(P.NextLogin(plan, "A-R"), nil, "no next-login work when time's up")
+    -- no limit today, even with a fixed budget set
+    P.SetToday(db, NOW, reset, { kind = "none" })
+    plan = P.Build(db, NOW)
+    eq(plan.totals.goldLater, 0, "no limit: everything fits")
+    eq(db.todayLast.kind, "none", "last choice remembered")
+    -- until a clock time
+    P.SetToday(db, NOW, reset, { kind = "until", at = NOW + 2 * H, clock = { h = 22, m = 30 } })
+    local mins, info = P.BudgetNow(db, P.GetSettings(db), NOW)
+    check(math.abs(mins - 120) < 0.01 and info.untilAt == NOW + 2 * H, "until: 2h left")
+    eq(db.todayLast.clock.h, 22, "until keeps its clock time for tomorrow")
+    -- lapses at the daily reset: back to the fixed budget
+    mins, info = P.BudgetNow(db, P.GetSettings(db), reset + 1)
+    eq(mins, 60, "after reset: fixed budget again")
+    eq(info.source, "fixed", "source fixed")
+    eq(P.TodayValid(db, reset + 1), nil, "today lapsed")
+    -- no fixed budget either: unlimited
+    db.settings.dailyBudgetMinutes = 0
+    mins = P.BudgetNow(db, P.GetSettings(db), reset + 1)
+    eq(mins, 0, "nothing set: unlimited")
+end
+
+-- clock parsing for "Until"
+do
+    local function hm(t) local h, m = P.ParseClock(t); return h and string.format("%02d:%02d", h, m) or "nil" end
+    eq(hm("22:30"), "22:30", "22:30")
+    eq(hm("2230"), "22:30", "2230")
+    eq(hm("930"), "09:30", "930")
+    eq(hm("22"), "22:00", "22")
+    eq(hm("10:30pm"), "22:30", "10:30pm")
+    eq(hm("10 PM"), "22:00", "10 PM")
+    eq(hm("12am"), "00:00", "12am")
+    eq(hm("12:15pm"), "12:15", "12:15pm")
+    eq(hm("9.45"), "09:45", "9.45")
+    eq(hm("25:00"), "nil", "25:00 rejected")
+    eq(hm("13pm"), "nil", "13pm rejected")
+    eq(hm("abc"), "nil", "text rejected")
+    eq(hm("22:75"), "nil", "minutes > 59 rejected")
+    -- ClockTarget with a fake clock: now = 20:00 on day 1
+    local function fdate(_, ts)
+        local secs = ts % 86400
+        return { year = 2026, month = 1, day = 1 + math.floor(ts / 86400), hour = math.floor(secs / 3600),
+                 min = math.floor(secs % 3600 / 60), sec = secs % 60 }
+    end
+    local function ftime(t) return (t.day - 1) * 86400 + t.hour * 3600 + t.min * 60 + t.sec end
+    local now = 20 * H
+    eq(P.ClockTarget(now, 22, 30, fdate, ftime), 22 * H + 1800, "later today")
+    eq(P.ClockTarget(now, 1, 0, fdate, ftime), 86400 + H, "01:00 late at night: tomorrow")
+    eq(P.ClockTarget(now, 19, 0, fdate, ftime), nil, "an hour ago: already past")
+    eq(P.ClockTarget(now, 10, 30, fdate, ftime, true), 22 * H + 1800, "10:30 typed at 20:00 means 22:30")
+    eq(P.ClockTarget(now, 10, 30, fdate, ftime, false), nil, "10:30am at 20:00: past, tomorrow is > 12h")
+    eq(P.ClockTarget(23 * H, 16, 59, fdate, ftime), nil, "16:59 at 23:00: past, not tomorrow")
+    eq(P.ClockTarget(now, 1, 0, fdate, ftime, true), 86400 + H, "1:00 typed at 20:00: 13:00 past, so tomorrow 01:00")
+    local _, _, amb = P.ParseClock("10:30")
+    check(amb, "10:30 is ambiguous")
+    _, _, amb = P.ParseClock("22:30")
+    check(not amb, "22:30 is not")
+    _, _, amb = P.ParseClock("10:30pm")
+    check(not amb, "10:30pm is not")
+end
+
+-- today's time: the zone you're in may run over instead of being cut off
+do
+    local db = newDB()
+    addChar(db, "A-R")
+    addQuest(db, 1, { gold = 100, hours = 72, mapID = 1, zone = "Here" })
+    addQuest(db, 2, { gold = 100, hours = 72, mapID = 1, zone = "Here" })
+    addQuest(db, 3, { gold = 900, hours = 72, mapID = 2, zone = "Away" })
+    -- zone "Here" costs 4+4+3 = 11 (+2 login); only 5 minutes left
+    P.SetToday(db, NOW - 3000, NOW + 10 * H, { kind = "mins", mins = 55 })
+    local plan = P.Build(db, NOW)
+    local function laterOf(zone)
+        for _, s in ipairs(allSteps(plan)) do
+            for _, b in ipairs(s.bundles) do if b.zone == zone then return b.later end end
+        end
+    end
+    check(laterOf("Here") and laterOf("Away"), "not in the zone: both later with 5 min left")
+    db.here = { charKey = "A-R", zoneKey = "Here", at = NOW }
+    plan = P.Build(db, NOW)
+    eq(laterOf("Here"), false, "standing in it: the zone runs over")
+    eq(laterOf("Away"), true, "the next zone doesn't")
+    -- time up: nothing runs over
+    plan = P.Build(db, NOW + 400)
+    eq(laterOf("Here"), true, "time's up: even the zone you're in is later")
+end
+
 -- 8. totals add up
 do
     local db = newDB({ dailyBudgetMinutes = 20 })

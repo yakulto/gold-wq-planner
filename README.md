@@ -25,6 +25,7 @@ Copy the `GoldWQPlanner` folder into `World of Warcraft\_retail_\Interface\AddOn
 | `/goldwq timer` | Turn the quest timer window on/off |
 | `/goldwq switch` | Turn the switch-alt alert on/off (on by default) |
 | `/goldwq pause` | Pause / resume all reminders, alerts and the timer window (same as the **Pause** button) |
+| `/goldwq time` | How much time you have today; the plan counts down from it (same as the **Time** button) |
 | `/goldwq route` | Waypoints for this character's quests until the next switch; again to clear (same as the **Route** button) |
 | `/goldwq export` | Show your data as a string to copy, to use the addon on another machine |
 | `/goldwq import` | Paste a string exported on another machine; it's merged with this machine's data |
@@ -85,7 +86,7 @@ The active world quest set is the same for every character, and gold is paid per
 5. **Rest of an urgent quest's zone**: when an alt does an urgent (Step 0) quest in a zone, its other quests in that zone come right after Step 0, before its other zones, with no second flight counted ("already here after Step 0").
 5. **Route within a zone**: a zone's quests are listed as a short walking path, starting at the one that expires first and always going to the nearest next (when all their map positions are on the same map). Special Assignments stay last.
 6. **Ordering**: urgent bundles first, then everything else. Within each group, max-level alts come before low-level alts, then bundles are ranked by gold per minute (urgent gold per minute for urgent bundles). Ties favour an alt that is already logged in. On the character you're playing, the zone you're standing in comes first, marked "(you're here)" (sub-areas count as their zone). Not while resting in a city or inn: Silvermoon is part of Eversong Woods on the map, so a trip to the hub would otherwise put Eversong first.
-6. **Daily budget** (optional): bundles that do not fit are marked "later". Urgent bundles that do not fit are flagged "will expire - over budget".
+6. **Time today / daily budget** (optional, see More options): bundles that do not fit are marked "later". Urgent bundles that do not fit are flagged "will expire - over budget".
 7. **Advice** lines at the top of the Plan tab summarise urgent gold, the all-in estimate, the best single character, budget status, and alts with stale data.
 
 ## Special Assignments
@@ -123,7 +124,8 @@ Some world quests only show for some characters (for example faction-gated quest
 
 ## More options
 
-- **Daily budget** (Options, "Daily budget in minutes"; 0 = unlimited): how much time you have for gold WQs today. The plan fills it in order (urgent first, then best gold per minute); everything past it is marked **later** and left out of the totals, the next-login line and the route. Urgent quests that don't fit are flagged "will expire - over budget", and the Tips line says how many quests and how much gold that is.
+- **Time today** (the **Time** button on the Plan tab, or `/goldwq time`): at your first login after the daily reset, a small window asks how much time you have for gold WQs: **30m / 1h / 2h / 3h**, **Until** a clock time (`22:30`, `2230`, `10:30pm`), **No limit**, or **Same as yesterday**. Every choice becomes an end time, so the plan counts down as you play: with 20 minutes left it plans 20 minutes. The zone you're standing in isn't cut off partway: if you started it in time it may run over. A time without am/pm means the next one within 12 hours (`10:30` typed in the evening is 22:30). The plan fills it in order (urgent first, then best gold per minute); what doesn't fit is marked **later** and left out of the totals, the next-login line, the route and the switch alerts. Urgent quests that don't fit are flagged "will expire - over budget". When the time runs out, chat says so once and the Tips line shows "Time's up for today" with what's still open; the Time button turns red. The button and the Mini window show the time left. **Later** closes the window until your next login; untick **Ask me each day** (in the window or on Options, next to the daily budget) to stop the prompt. It doesn't ask while paused.
+- **Daily budget** (Options, "Daily budget, minutes"; 0 = none): a fixed amount used on days you haven't picked a time. Unlike the Time button it doesn't count down: it's the size of the plan from now.
 - **Alt priority** (Alts tab, High / Normal / Low; left-click raises, right-click lowers): high alts are planned before others, low after. Urgent (Step 0) work still comes first.
 - **Exclude world bosses (group content)** (Options): hides world bosses separately from elite quests.
 - **World bosses** don't count toward a Special Assignment unlock: confirmed for "Lair:" bosses, and forum reports say outdoor bosses don't either (not yet confirmed in-game).

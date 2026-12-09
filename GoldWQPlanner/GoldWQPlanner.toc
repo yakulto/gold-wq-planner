@@ -20,4 +20,5 @@ Modes.lua
 Timer.lua
 Transfer.lua
 Route.lua
+Budget.lua
 ElvUI.lua

@@ -918,6 +918,15 @@ local function BuildPlanPanel(parent)
         for k in pairs(e) do e[k] = nil end
         UI.Refresh()
     end)
+    p.time = smallButton("Time", -274, function() if ns.Budget then ns.Budget.Toggle() end end)
+    p.time:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine("Time for gold quests today")
+        GameTooltip:AddLine("30m / 1h / 2h / 3h, until a clock time, or no limit. The plan counts down as you play: "
+            .. "what doesn't fit in the time left is marked later. Same as /goldwq time.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    p.time:SetScript("OnLeave", function() GameTooltip:Hide() end)
     p.route = smallButton("Route", -184, function() if ns.Route then ns.Route.Toggle() end end)
     p.route:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
@@ -993,6 +1002,14 @@ local function BuildPlanPanel(parent)
 
     function p:Refresh()
         local plan = ns.GetPlan()
+        local bl = ns.Budget and ns.Budget.Label()
+        if not bl then
+            self.time:SetText("Time")
+        elseif bl == "time's up" then
+            self.time:SetText("|cffff5050Time's up|r")
+        else
+            self.time:SetText((bl:gsub(" left$", "")))
+        end
         local steps = plan.steps or {}
         local urgentSteps = (plan.urgent and plan.urgent.steps) or {}
         local totals = plan.totals or {}
@@ -1466,7 +1483,7 @@ local NUMERIC_OPTIONS = {
     { "minutesPerQuestLong", "Minutes per long quest (elite, world boss, Special Assignment)" },
     { "minutesPerZoneTravel", "Minutes of travel per zone" },
     { "minutesPerLogin", "Minutes per alt login" },
-    { "dailyBudgetMinutes", "Daily budget in minutes (0 = unlimited)" },
+    { "dailyBudgetMinutes", "Daily budget, minutes (0 = none)" },
     { "urgentHours", "Urgent if expiring within (hours)" },
 }
 local CHECK_OPTIONS = {
@@ -1533,6 +1550,25 @@ local function BuildOptionsPanel(parent)
 
     heading("Time estimates")
     for _, opt in ipairs(NUMERIC_OPTIONS) do numberRow(opt[1], opt[2]) end
+    -- on the daily budget row: the daily "how much time today?" prompt
+    local acb = skin("check", CreateFrame("CheckButton", nil, p, "UICheckButtonTemplate"))
+    acb:SetSize(22, 22)
+    acb:SetPoint("LEFT", edits.dailyBudgetMinutes, "LEFT", 420, 0)
+    acb:SetScript("OnClick", function(self)
+        ns.db.settings.askBudget = self:GetChecked() and true or false
+    end)
+    acb:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Ask each day")
+        GameTooltip:AddLine("At the first login after the daily reset, ask how much time you have (30m, 1h, ..., "
+            .. "until a clock time, or no limit). That replaces this budget for the day. Time button on the Plan tab "
+            .. "or /goldwq time to change it.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    acb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    local afs = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    afs:SetPoint("LEFT", acb, "RIGHT", 2, 0)
+    afs:SetText("Ask me each day")
 
     y = y - 4
     heading("Quest filters")
@@ -1595,6 +1631,7 @@ local function BuildOptionsPanel(parent)
     function p:Refresh()
         local s = ns.Planner.GetSettings(ns.db)
         mcb:SetChecked(s.useMeasuredTimes ~= false)
+        acb:SetChecked(s.askBudget ~= false)
         tcb:SetChecked(s.showTimer ~= false)
         local list, timed = ns.Planner.TimingProgress(ns.db)
         local parts = {}
@@ -1616,6 +1653,14 @@ local function BuildOptionsPanel(parent)
             minutesPerZoneTravel = ns.Planner.TravelMinutes,
             minutesPerLogin = ns.Planner.LoginMinutes,
         }
+        -- daily budget: today's choice (Time button) is used instead
+        do
+            local l = labels.dailyBudgetMinutes
+            local bl = l and ns.Budget and ns.Budget.Label()
+            if l then
+                l.fs:SetText(bl and (l.text .. "  |cff88ccff(today: " .. bl .. ")|r") or l.text)
+            end
+        end
         for key, fn in pairs(measuredFns) do
             local l = labels[key]
             if l then

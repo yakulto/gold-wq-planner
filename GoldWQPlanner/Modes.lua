@@ -231,13 +231,17 @@ local function RefreshMini()
     mini.resetText:SetText(ns.ResetText() or "")
 
     if cur then
+        local bl = ns.Budget and ns.Budget.Label()
         mini.summary:SetText(string.format("%s %s %s %s ~%s", H.QuestWord(cur.quests or 0), DOT,
-            ns.Planner.GoldText(cur.gold or 0), DOT, ns.Planner.FormatMinutes(cur.minutes or 0)))
+            ns.Planner.GoldText(cur.gold or 0), DOT, ns.Planner.FormatMinutes(cur.minutes or 0))
+            .. (bl and (" " .. DOT .. " " .. bl) or ""))
         SetColor(mini.summary, COLOR_WHITE)
     else
         local later = ns.Planner.LaterCount(plan, ns.charKey)
         if later > 0 then
-            mini.summary:SetText(string.format("Nothing within today's budget %s %s later", DOT,
+            local bl = ns.Budget and ns.Budget.Label()
+            mini.summary:SetText(string.format("%s %s %s later",
+                bl == "time's up" and "Time's up for today" or "Nothing within today's budget", DOT,
                 H.QuestWord(later)))
         else
             mini.summary:SetText("Nothing left on this character.")
