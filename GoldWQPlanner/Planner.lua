@@ -393,25 +393,32 @@ function Planner.SwitchAdvice(plan, charKey, now, mine)
     end
     local alts, quests, minutes, firstExp, first = 0, 0, 0, nil, nil
     local hereMin = 0   -- this character's urgent work
-    local others = {}   -- { exp = soonest expiry that counts, min = whole visit }
+    local others = {}   -- { exp = soonest expiry that counts, min = a visit for just those quests }
     for _, step in ipairs((plan and plan.urgent and plan.urgent.steps) or {}) do
         if step.charKey == charKey then
             hereMin = hereMin + (step.minutes or 0)
         else
             local n, exp = 0, nil
+            local soonMin = step.minutes or 0 -- less whatever can wait there too
             for _, b in ipairs(step.bundles or {}) do
                 if not b.later then
+                    local n0, waitMin = n, 0
                     for _, q in ipairs(b.quests or {}) do
                         if not before or (q.expiresAt and q.expiresAt <= before) then
                             n = n + 1
                             if q.expiresAt and (not firstExp or q.expiresAt < firstExp) then firstExp = q.expiresAt end
                             if q.expiresAt and (not exp or q.expiresAt < exp) then exp = q.expiresAt end
+                        else
+                            waitMin = waitMin + (q.minutes or 0)
                         end
                     end
+                    -- nothing soon in this zone: the flight there can wait too
+                    if n == n0 then waitMin = b.minutes or 0 end
+                    soonMin = soonMin - waitMin
                 end
             end
             if n > 0 then
-                if exp then others[#others + 1] = { exp = exp, min = step.minutes or 0 } end
+                if exp then others[#others + 1] = { exp = exp, min = max(soonMin, 0) } end
                 alts, quests = alts + 1, quests + n
                 -- whole step (incl. its later-expiring quests): errs on the safe side
                 minutes = minutes + (step.minutes or 0)
@@ -429,8 +436,9 @@ function Planner.SwitchAdvice(plan, charKey, now, mine)
         if #mine > 0 then
             -- only leave if the trip there (and back) fits before ours expire;
             -- otherwise finish here first, as before
-            -- finish here, then visit the others once each, soonest first:
-            -- if that gets to every sooner quest in time, no need to leave
+            -- finish here, then do just the sooner quests on the others,
+            -- soonest first: if that gets to all of them in time, no need to
+            -- leave (their later quests aren't what's at risk)
             -- (hereMin is all of this visit, so for RouteFor's "what if these
             -- were left" it covers the quests done before that point too)
             table.sort(others, function(x, y) return x.exp < y.exp end)

@@ -1260,8 +1260,8 @@ do
     eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "time for both in one visit: stay")
     eq(P.RouteFor(plan, "A-R", NOW).count, 1, "and the route has the 5h quest")
     -- ...until it gets tight
-    local a2 = P.SwitchAdvice(P.Build(db, NOW + 35 * 60), "A-R", NOW + 35 * 60)
-    check(a2 and a2.early and a2.nextKey == "B-R", "25 min left on B's quest: switch")
+    local a2 = P.SwitchAdvice(P.Build(db, NOW + 40 * 60), "A-R", NOW + 40 * 60)
+    check(a2 and a2.early and a2.nextKey == "B-R", "20 min left on B's quest: switch")
     db.settings.minutesPerQuest = 20
     plan = P.Build(db, NOW)
     -- B never gets early advice while it still has the 1h quest
@@ -1290,13 +1290,33 @@ do
     eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "nothing sooner elsewhere: stay and finish")
 end
 
+-- only the other alts' sooner quest is at risk, so only that one counts
+-- (seen in-game: Binibini was sent away from a 2 min quest next to it, as the
+-- check charged 6 alts for that same 9h quest too)
+do
+    local db = newDB()
+    for _, k in ipairs({ "A-R", "B-R", "C-R", "D-R", "E-R", "F-R" }) do addChar(db, k, { level = 90 }) end
+    addQuest(db, 1, { gold = 991, hours = 1.4, zone = "Voidstorm", mapID = 1 })
+    addQuest(db, 2, { gold = 988, hours = 9.4, zone = "Voidstorm", mapID = 1 })
+    db.chars["A-R"].completed[1] = NOW + 1.4 * H
+    local plan = P.Build(db, NOW)
+    local full = 0
+    for _, st in ipairs(plan.urgent.steps) do full = full + st.minutes end
+    check(full * 60 > 1.4 * H * 0.75, "both quests everywhere wouldn't fit comfortably")
+    eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "the 1.4h quest alone fits: finish here")
+    eq(P.RouteFor(plan, "A-R", NOW).count, 1, "the route keeps the quest next to you")
+    plan = P.Build(db, NOW + 24 * 60) -- 1h left
+    local a = P.SwitchAdvice(plan, "A-R", NOW + 24 * 60)
+    check(a and a.early, "1h left for 5 alts: switch")
+end
+
 -- switching never goes in circles: wherever an alt is sent has work to do there
 -- (seen in-game: a finished alt -> Yakulto -> Yakulette, as Yakulto's only
 -- urgent quest expired 8h later than everyone else's)
 do
     local db = newDB()
     for _, k in ipairs({ "A-R", "B-R", "C-R", "D-R" }) do addChar(db, k, { level = 90 }) end
-    db.settings.minutesPerQuest = 30 -- tight, so the early switch applies
+    db.settings.minutesPerQuest = 45 -- tight, so the early switch applies
     addQuest(db, 1, { gold = 100, hours = 3, zone = "Z1", mapID = 1 })
     addQuest(db, 2, { gold = 900, hours = 11, zone = "Z2", mapID = 2 }) -- better gold, later
     addQuest(db, 3, { gold = 500, hours = 7, zone = "Z3", mapID = 3 })
