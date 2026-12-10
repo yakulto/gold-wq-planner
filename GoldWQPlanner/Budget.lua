@@ -226,8 +226,8 @@ ns:RegisterCallback("LOGIN", function()
             if not ns.db then return end
             local now = ns.now()
             local t = ns.db.today
-            -- the daily reset passed while online: ask for the new day
-            if type(t) == "table" and t.resetAt and now >= t.resetAt then
+            -- it lapsed while online (daily reset): ask for the new day
+            if type(t) == "table" and not ns.Planner.TodayValid(ns.db, now) then
                 ns.db.today = nil
                 ns.planDirty = true
                 ns:Fire("DATA_UPDATED")

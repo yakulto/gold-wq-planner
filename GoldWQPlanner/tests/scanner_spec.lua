@@ -430,5 +430,66 @@ Scan("login")
 check(db.chars["H-R"] == nil, "no scan inside an instance")
 IsInInstance = nil
 
+-- 11. a sooner scan replaces a queued later one; a retry never does
+flushTimers(); flushTimers(); timers = {}
+current = "A-R"
+world.onMap[MAP] = { 1, 2 }
+world.completed = {}
+ns.Scanner._Schedule(-1, "test") -- replaces whatever earlier sections left queued
+flushTimers(); timers = {}
+ns.Scanner._Schedule(60, "retry")
+local before = #timers
+ns.Scanner._Schedule(90, "quest log")
+check(#timers == before, "a later request is dropped")
+ns.Scanner._Schedule(1, "retry")
+check(#timers == before, "a retry doesn't jump the queue")
+ns.Scanner._Schedule(3, "turnin")
+check(#timers == before + 1 and timers[#timers].delay == 3, "a sooner one replaces it")
+do
+    local list, scans = timers, 0
+    timers = {}
+    local real = ns.Scanner.Scan
+    ns.Scanner.Scan = function() scans = scans + 1 end
+    for _, t in ipairs(list) do t.fn() end
+    ns.Scanner.Scan = real
+    check(scans == 1, "and only one of them scans")
+end
+
+-- 11b. a full scan about to run isn't replaced by a lighter one
+do
+    timers = {}
+    ns.Scanner._Schedule(5, "login")
+    ns.Scanner._Schedule(2, "quest log")
+    check(#timers == 1, "login scan isn't replaced by a quest log one")
+    local real = ns.Scanner.Scan
+    ns.Scanner.Scan = function() end
+    for _, t in ipairs(timers) do t.fn() end
+    timers = {}
+    ns.Scanner._Schedule(60, "empty")
+    ns.Scanner._Schedule(2, "quest log")
+    check(#timers == 2, "a slow retry after an empty scan is")
+    for _, t in ipairs(timers) do t.fn() end
+    timers = {}
+    ns.Scanner.Scan = real
+end
+
+-- 12. rewards read once this session aren't waited for again
+do
+    Scan("test")
+    local asked = 0
+    ns.api.HaveRewardData = function() return false end
+    ns.api.RequestRewardData = function() asked = asked + 1 end
+    Scan("test")
+    check(asked == 0 and db.pendingRewards.count == 0, "known rewards don't count as loading")
+    world.onMap[MAP] = { 1, 2, 99 }
+    local gm = ns.api.GetRewardMoney
+    ns.api.GetRewardMoney = function(id) if id == 99 then return 0 end return gm(id) end
+    Scan("test")
+    check(asked == 1 and db.pendingRewards.count == 1, "a new quest's does")
+    ns.api.HaveRewardData = function() return true end
+    ns.api.GetRewardMoney = gm
+    world.onMap[MAP] = { 1, 2 }
+end
+
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

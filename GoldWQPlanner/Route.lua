@@ -96,7 +96,9 @@ function Route.SetWaypoints(quests, keepPin)
 end
 
 -- Start the first zone at the quest nearest to the player (when they're on
--- that zone's map); the plan's walking order otherwise.
+-- that zone's map); the plan's walking order otherwise. Quests about to expire
+-- still come first, and Special Assignments (which the others unlock) last.
+local HURRY = 3600
 local function FromPlayer(quests)
     if #quests < 2 or not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then
         return quests
@@ -112,13 +114,26 @@ local function FromPlayer(quests)
         return pos:GetXY()
     end)
     if not (ok and px and py) then return quests end
-    local start = { x = px, y = py, mapID = mapID }
-    local withStart = { start }
-    for _, q in ipairs(quests) do withStart[#withStart + 1] = q end
-    local ordered = ns.Planner.OrderByRoute(withStart)
-    table.remove(ordered, 1)
-    return ordered
+    local now = ns.now()
+    local groups = { {}, {}, {} } -- hurry, normal, special
+    for _, q in ipairs(quests) do
+        local g = q.special and 3 or ((q.expiresAt or math.huge) - now < HURRY and 1) or 2
+        groups[g][#groups[g] + 1] = q
+    end
+    local out = {}
+    local from = { x = px, y = py, mapID = mapID }
+    for _, group in ipairs(groups) do
+        local list = { from }
+        for _, q in ipairs(group) do list[#list + 1] = q end
+        local ordered = ns.Planner.OrderByRoute(list)
+        for i = 2, #ordered do
+            out[#out + 1] = ordered[i]
+            from = ordered[i]
+        end
+    end
+    return out
 end
+Route._FromPlayer = FromPlayer
 
 local function SetKey(route)
     local ids = {}

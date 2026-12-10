@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Fixed
+- **Unreachable quests**: another alt's quest that would expire before you could log in, fly there and finish it no longer triggers a switch or appears in the plan. The "does the trip fit" check for an early switch counts only the quests at risk.
+- The character you're playing is no longer charged a login out of **Time today**. A time picked shortly before the daily reset now holds across it. "12:30" typed late in the evening means just after midnight.
+- **Import** no longer loses data: finished quests, low-level rewards and timing are combined, your include / priority choices stay, a low-level alt's sighting doesn't zero a quest's gold, and a damaged string leaves your data untouched.
+- **Switch alert**: quest counts changing no longer repeats it; "Done here" is said once.
+- **Scans**: a turn-in or zone change isn't held up by a queued slower scan; rewards already read this session aren't waited for again; turn-ins of quests not recorded yet count as done.
+- **Route** takes soon-expiring quests first and Special Assignments last. Without TomTom, clicking a quest row stops the route instead of stalling it.
+- Tips: the most important ones come first and up to 6 show. The totals line counts only work within your time (later work is listed separately), urgent counts leave out Special Assignments (not in Step 0), locked windows reopen after a `/reload` in combat, recycled rows no longer keep the grey "Done" colour.
+- ElvUI DataText: swapping Gold WQ for another DataText no longer gets that slot overwritten.
 - **Switching went in circles**: the early switch goes by which quests expire first, but the plan still ordered Step 0 by gold per minute, so a finished alt could be sent to one that immediately sent you on to another. Step 0 now lists the alts with the soonest-expiring quests first (within about an hour of each other, alt priority and gold per minute decide), so the plan, "Next login" and the alert agree.
 - README: the export / import paragraph had landed inside the commands table.
 - **Low-level alts**: their scans overwrote the shared (max-level) gold with their own rewards, and they were planned with max-level gold quests they don't get. Each low-level alt now keeps its own rewards and is planned from those; max alts plan from max-level gold only (a max alt's scan also corrects quests that pay it nothing).

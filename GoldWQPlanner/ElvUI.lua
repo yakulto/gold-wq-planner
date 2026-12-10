@@ -47,14 +47,26 @@ end
 ---------------------------------------------------------------------------
 local panels = {}
 
+-- ElvUI reuses its slot frames: once the user assigns another DataText to a
+-- slot, or none, forget it. A panel's .name is the assigned DataText (nil =
+-- none, or an ElvUI that doesn't set it: panels[panel] is what it was when
+-- the slot was ours, or true if it wasn't set).
+local function StillOurs(panel)
+    local name = panel.name
+    if name == nil then return panels[panel] == true end
+    return name == "Gold WQ"
+end
+
 local function UpdatePanel(panel)
     if not (panel and panel.text and ns.db and ns.charKey) then return end
+    if not StillOurs(panel) then panels[panel] = nil; return end
+    if panel.name then panels[panel] = panel.name end
     local gold = ns.Planner.Remaining(ns.db, ns.now(), ns.charKey)
     panel.text:SetFormattedText("WQ: %s", ns.Planner.GoldText(gold))
 end
 
 local function OnEvent(self)
-    panels[self] = true
+    panels[self] = self.name or true
     UpdatePanel(self)
 end
 

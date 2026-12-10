@@ -243,6 +243,12 @@ local function SetWaypoint(q)
         ns.print("No location stored for this quest.")
         return
     end
+    -- a running Route (without TomTom) drives the game's own pin: setting one
+    -- by hand would silently end its updates, so stop it first
+    local tomTom = _G.TomTom and _G.TomTom.AddWaypoint
+    if not tomTom and ns.Route and ns.Route.IsActive and ns.Route.IsActive() then
+        ns.Route.Stop(true)
+    end
     local ok = pcall(function()
         if not (C_Map and C_Map.SetUserWaypoint and UiMapPoint) then error("unavailable") end
         if C_Map.CanSetUserWaypointOnMap and not C_Map.CanSetUserWaypointOnMap(q.mapID) then
@@ -419,6 +425,7 @@ local function ResetColumnRow(r)
     r.bg:SetColorTexture(1, 1, 1, 0)
     SetColor(r.c1, COLOR_WHITE)
     SetColor(r.c5, COLOR_WHITE)
+    SetColor(r.c6, COLOR_WHITE)
     SetColor(r.c3, COLOR_GOLD)
     SetColor(r.c4, COLOR_WHITE)
 end
@@ -876,8 +883,8 @@ local function UpdatePlanRow(r, d)
     end
 end
 
-local MAX_TIPS = 4       -- advice strings shown
-local MAX_TIP_LINES = 6  -- rendered lines (tips may wrap)
+local MAX_TIPS = 6       -- advice strings shown
+local MAX_TIP_LINES = 8  -- rendered lines (tips may wrap)
 local TIP_LINE_H = 12
 
 local function BuildPlanPanel(parent)
@@ -1015,14 +1022,19 @@ local function BuildPlanPanel(parent)
         local totals = plan.totals or {}
 
         -- totals line + quest count (Step 0 and the regular steps)
-        local quests = 0
+        -- (quests and alts past the daily budget, "later", are not counted)
+        local quests, laterQuests = 0, 0
         local starred = false
         local alts, nalts = {}, 0
         for _, list in ipairs({ urgentSteps, steps }) do
             for _, step in ipairs(list) do
-                if not alts[step.charKey] then alts[step.charKey] = true; nalts = nalts + 1 end
                 for _, b in ipairs(step.bundles) do
-                    quests = quests + #b.quests
+                    if b.later then
+                        laterQuests = laterQuests + #b.quests
+                    else
+                        if not alts[step.charKey] then alts[step.charKey] = true; nalts = nalts + 1 end
+                        quests = quests + #b.quests
+                    end
                     for _, q in ipairs(b.quests) do
                         if q.timeSource == "setting" then starred = true end
                     end
@@ -1032,6 +1044,7 @@ local function BuildPlanPanel(parent)
         local line = "Total: " .. ns.Planner.GoldText(totals.gold or 0) .. " in " ..
             MinText(totals.minutes) .. " " .. DOT .. " " .. nalts ..
             (nalts == 1 and " alt " or " alts ") .. DOT .. " " .. QuestWord(quests)
+        if laterQuests > 0 then line = line .. " (+" .. laterQuests .. " later)" end
         if (totals.goldLater or 0) > 0 then
             line = line .. " " .. DOT .. " " .. ns.Planner.GoldText(totals.goldLater) .. " later"
         end
@@ -2125,7 +2138,9 @@ ns:RegisterCallback("LOGIN", function()
         local mode = UI.GetMode()
         if mode == "micro" then
             -- handled above
-        elseif u.locked and not InCombatLockdown() then
+        elseif u.locked then
+            -- the windows are plain (unprotected) frames, so they can open in
+            -- combat; their content refreshes when combat ends (UI.Refresh)
             if mode == "mini" and ns.Modes then
                 ns.Modes.Show("mini")
             elseif mode == "full" then

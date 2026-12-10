@@ -155,14 +155,22 @@ function Planner.RecordProgress(db, now, nextResetAt, copper)
     p.quests = (p.quests or 0) + 1
 end
 
+local TODAY_HOLD = 4 * 3600
 -- Today's time (db.today, set from the daily prompt). Every choice is an
 -- end time, so the budget counts down as you play:
 --   { untilAt = ts } until then; { none = true } no limit today.
--- resetAt = the daily reset it was set for; it lapses after that.
+-- resetAt = the daily reset it was set for; it lapses after that, but not
+-- in the middle of a session: never within 4 hours of picking it, and an end
+-- time past the reset holds until 4 hours after it.
 -- db.todayLast keeps the choice itself for "Same as yesterday".
 function Planner.TodayValid(db, now)
     local t = db and db.today
-    return type(t) == "table" and type(t.resetAt) == "number" and now < t.resetAt and t or nil
+    if type(t) ~= "table" or type(t.resetAt) ~= "number" then return nil end
+    local ends = max(t.resetAt, (tonumber(t.setAt) or 0) + TODAY_HOLD)
+    if type(t.untilAt) == "number" and t.untilAt > t.resetAt then
+        ends = max(ends, t.untilAt + TODAY_HOLD)
+    end
+    return now < ends and t or nil
 end
 
 -- choice: { kind = "mins", mins } | { kind = "until", at } | { kind = "none" }
@@ -186,7 +194,7 @@ function Planner.SetToday(db, now, resetAt, choice)
 end
 
 -- "22:30", "2230", "22", "10:30pm", "10pm" -> hour, minute (24h), and
--- whether it could be either half of the day (1-11 with no am/pm), or nil.
+-- whether it could be either half of the day (1-12 with no am/pm), or nil.
 function Planner.ParseClock(text)
     if type(text) ~= "string" then return nil end
     local t = text:lower():gsub("%s+", "")
@@ -207,7 +215,7 @@ function Planner.ParseClock(text)
         if ampm == "a" and h == 12 then h = 0 elseif ampm == "p" and h < 12 then h = h + 12 end
     end
     if h > 23 then return nil end
-    return h, m, (not ampm and h >= 1 and h < 12)
+    return h, m, (not ampm and h >= 1 and h <= 12)
 end
 
 -- Next time the local clock shows h:m, within 12 hours from now: today; if
@@ -220,7 +228,13 @@ function Planner.ClockTarget(now, h, m, dateFn, timeFn, ambiguous)
     local t = dateFn("*t", now)
     t.hour, t.min, t.sec = h, m, 0
     local at = timeFn(t)
-    if at <= now and ambiguous and h < 12 then
+    if ambiguous and h == 12 then
+        t.hour = 0 -- "12:30" around midnight: the next 00:30 or 12:30
+        local early = timeFn(t)
+        t.hour = h
+        if early > now then at = early
+        elseif at <= now then t.hour = 0 end
+    elseif at <= now and ambiguous and h < 12 then
         t.hour = h + 12
         at = timeFn(t)
         t.hour = h
@@ -398,7 +412,7 @@ function Planner.SwitchAdvice(plan, charKey, now, mine)
         if step.charKey == charKey then
             hereMin = hereMin + (step.minutes or 0)
         else
-            local n, exp = 0, nil
+            local n, exp, last = 0, nil, nil
             local soonMin = step.minutes or 0 -- less whatever can wait there too
             for _, b in ipairs(step.bundles or {}) do
                 if not b.later then
@@ -408,6 +422,7 @@ function Planner.SwitchAdvice(plan, charKey, now, mine)
                             n = n + 1
                             if q.expiresAt and (not firstExp or q.expiresAt < firstExp) then firstExp = q.expiresAt end
                             if q.expiresAt and (not exp or q.expiresAt < exp) then exp = q.expiresAt end
+                            if q.expiresAt and (not last or q.expiresAt > last) then last = q.expiresAt end
                         else
                             waitMin = waitMin + (q.minutes or 0)
                         end
@@ -418,7 +433,7 @@ function Planner.SwitchAdvice(plan, charKey, now, mine)
                 end
             end
             if n > 0 then
-                if exp then others[#others + 1] = { exp = exp, min = max(soonMin, 0) } end
+                if exp then others[#others + 1] = { exp = exp, last = last, min = max(soonMin, 0) } end
                 alts, quests = alts + 1, quests + n
                 -- whole step (incl. its later-expiring quests): errs on the safe side
                 minutes = minutes + (step.minutes or 0)
@@ -448,8 +463,15 @@ function Planner.SwitchAdvice(plan, charKey, now, mine)
                 if sum * 60 >= (o.exp - now) * 0.75 then risky = true; break end
             end
             if not risky then return nil end
+            -- the trip: just the sooner quests, and it's over at the latest
+            -- when the last of those expires
+            local trip, lastExp = 0, now
+            for _, o in ipairs(others) do
+                trip = trip + o.min
+                lastExp = max(lastExp, o.last)
+            end
             local backIn = mine[1].expiresAt - now
-            if minutes * 60 >= backIn * 0.75 then return nil end
+            if math.min(trip * 60, lastExp - now) >= backIn * 0.75 then return nil end
             a.early = true
             a.back = { title = mine[1].title, expiresIn = backIn, count = #mine }
         end
@@ -1054,7 +1076,10 @@ local function AssignWaves(bundles)
     end
 end
 
-function Planner.Build(db, now)
+-- charKey (optional): the character being played. It pays no login time, and
+-- other alts' quests that would expire before you could log in, fly there and
+-- do them are left out.
+function Planner.Build(db, now, charKey)
     db = db or ns.db or {}
     now = now or (ns.now and ns.now()) or 0
     local s = GetSettings(db)
@@ -1099,8 +1124,12 @@ function Planner.Build(db, now)
         for _, c in ipairs(cands) do
             -- this alt's reward (low-level alts: their own scan's)
             local gold = GoldFor(alt.char, c.id, c.q, minCopper)
-            if gold and not IsDone(alt.char, c.id) then
-                local q = c.q
+            local q = c.q
+            local mins, src, gapMins
+            if gold then mins, src, gapMins = Planner.QuestMinutes(db, alt.key, c.id, s) end
+            local inTime = not gold or not charKey or alt.key == charKey
+                or (q.expiresAt - now) >= (loginCost + travel + mins - (gapMins or 0)) * 60
+            if gold and inTime and not IsDone(alt.char, c.id) then
                 local zk = ZoneKeyOf(q)
                 local urgent = (q.expiresAt - now) <= urgentSecs
                 local urgentRun = urgent and not q.special
@@ -1128,7 +1157,6 @@ function Planner.Build(db, now)
                 end
                 -- full minutes for now; the walk to whichever quest ends up
                 -- first in the zone is dropped once the route order is known
-                local mins, src, gapMins = Planner.QuestMinutes(db, alt.key, c.id, s)
                 if q.special then
                     b.special = true
                     if not urgent then b.specialGold = (b.specialGold or 0) + gold end
@@ -1151,6 +1179,8 @@ function Planner.Build(db, now)
                 b.gold = b.gold + gold
                 if urgent then
                     b.urgentGold = b.urgentGold + gold
+                end
+                if urgentRun then -- Step 0 (Special Assignments aren't in it)
                     totals.urgentGold = totals.urgentGold + gold
                     urgentSeen[c.id] = true
                     urgentAltSeen[alt.key] = true
@@ -1276,6 +1306,7 @@ function Planner.Build(db, now)
     AssignWaves(bundles)
     local remaining = bundles
     local loggedIn, allLogged = {}, {}
+    if charKey then loggedIn[charKey] = true end
     local spent = 0
     local stepByKey = {}
     local altAll = {} -- key -> { gold, minutes } if one character did everything
@@ -1380,6 +1411,55 @@ function Planner.Build(db, now)
     if #alts == 0 then
         advice[#advice + 1] = "No eligible alts yet. Log in on each alt (max level by default) so its world quests and completions get recorded."
     end
+    -- most important first: the Plan tab only has room for the first few
+    if budgetInfo.timeUp then
+        local n = totals.laterQuests or 0
+        local line = "Time's up for today."
+        if n > 0 then
+            line = line .. string.format(" %d %s (~%s) still open", n, n == 1 and "quest" or "quests",
+                GoldText(totals.goldLater))
+            if totals.overBudgetQuests > 0 then
+                line = line .. string.format(", %d urgent", totals.overBudgetQuests)
+            end
+            line = line .. "."
+        end
+        advice[#advice + 1] = line .. " Click Time (or /goldwq time) for more."
+    elseif budget > 0 and totals.allGold > 0 then
+        local line = budgetInfo.source == "today"
+            and string.format("Within your ~%s left today: ~%s.", Planner.FormatMinutes(budget), GoldText(totals.gold))
+            or string.format("Within your %d-min budget: ~%s.", Round(budget), GoldText(totals.gold))
+        if totals.goldLater <= 0 then
+            line = line .. " Everything fits."
+        elseif totals.overBudgetQuests > 0 then
+            line = line .. string.format(" %d urgent %s will expire unfinished.",
+                totals.overBudgetQuests, totals.overBudgetQuests == 1 and "quest" or "quests")
+        else
+            line = line .. " Remaining quests last long enough for later sessions."
+        end
+        advice[#advice + 1] = line
+    end
+
+    if totals.urgentQuestCount > 0 then
+        local n = totals.urgentQuestCount
+        advice[#advice + 1] = string.format(
+            "%d gold %s within %gh (%s, %d %s): do these first (Step 0).",
+            n, n == 1 and "quest expires" or "quests expire", s.urgentHours,
+            GoldText(totals.urgentGold), totals.urgentAlts,
+            totals.urgentAlts == 1 and "alt" or "alts")
+    end
+
+    local stale = {}
+    for _, a in ipairs(alts) do
+        local ls = a.char.lastScan
+        if not ls or (now - ls) > STALE_SECONDS then stale[#stale + 1] = a.char.name or a.key end
+    end
+    if #stale > 0 then
+        local names = table.concat(stale, ", ", 1, math.min(3, #stale))
+        if #stale > 3 then names = names .. string.format(" and %d more", #stale - 3) end
+        advice[#advice + 1] = string.format("Log in %s to refresh %s completions.", names,
+            #stale == 1 and "its" or "their")
+    end
+
     local hidden, hiddenBy = Planner.HiddenByFilters(db, now, s)
     totals.hiddenByFilters = hidden
     if hidden > 0 then
@@ -1400,15 +1480,6 @@ function Planner.Build(db, now)
     end
     if #cands == 0 and hidden == 0 then
         advice[#advice + 1] = "No gold world quests known yet. Log in and run /goldwq scan."
-    end
-
-    if totals.urgentQuestCount > 0 then
-        local n = totals.urgentQuestCount
-        advice[#advice + 1] = string.format(
-            "%d gold %s within %gh (%s, %d %s): do these first (Step 0).",
-            n, n == 1 and "quest expires" or "quests expire", s.urgentHours,
-            GoldText(totals.urgentGold), totals.urgentAlts,
-            totals.urgentAlts == 1 and "alt" or "alts")
     end
 
     local saCount = 0
@@ -1442,49 +1513,6 @@ function Planner.Build(db, now)
                 "Best single character: %s (~%s, ~%s).",
                 best.alt.char.name or best.alt.key, GoldText(best.gold), Planner.FormatMinutes(best.minutes))
         end
-    end
-
-    if budgetInfo.timeUp then
-        local n = totals.laterQuests or 0
-        local line = "Time's up for today."
-        if n > 0 then
-            line = line .. string.format(" %d %s (~%s) still open", n, n == 1 and "quest" or "quests",
-                GoldText(totals.goldLater))
-            if totals.overBudgetQuests > 0 then
-                line = line .. string.format(", %d urgent", totals.overBudgetQuests)
-            end
-            line = line .. "."
-        end
-        advice[#advice + 1] = line .. " Click Time (or /goldwq time) for more."
-    elseif budget > 0 and totals.allGold > 0 then
-        local line = budgetInfo.source == "today"
-            and string.format("Within your ~%s left today: ~%s.", Planner.FormatMinutes(budget), GoldText(totals.gold))
-            or string.format("Within your %d-min budget: ~%s.", Round(budget), GoldText(totals.gold))
-        if totals.goldLater <= 0 then
-            line = line .. " Everything fits."
-        elseif totals.overBudgetQuests > 0 then
-            line = line .. string.format(" %d urgent %s will expire unfinished.",
-                totals.overBudgetQuests, totals.overBudgetQuests == 1 and "quest" or "quests")
-        else
-            line = line .. " Remaining quests last long enough for later sessions."
-        end
-        advice[#advice + 1] = line
-    end
-
-    local staleShown, staleTotal = 0, 0
-    for _, a in ipairs(alts) do
-        local ls = a.char.lastScan
-        if not ls or (now - ls) > STALE_SECONDS then
-            staleTotal = staleTotal + 1
-            if staleShown < 3 then
-                staleShown = staleShown + 1
-                advice[#advice + 1] = string.format("Log in %s to refresh its completions.",
-                    a.char.name or a.key)
-            end
-        end
-    end
-    if staleTotal > staleShown then
-        advice[#advice + 1] = string.format("...and %d more alts have stale data.", staleTotal - staleShown)
     end
 
     return plan
