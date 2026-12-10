@@ -375,8 +375,10 @@ end
 --   { kind = "done", nextKey, nextName, quests, gold }
 --     nothing left here at all (within budget): who to log in next
 --     early = true when this character still has urgent quests, but they
---     expire well after the other alts' (back = { title, expiresIn, count }):
---     do the soonest ones everywhere first, come back for these later.
+--     expire well after the other alts' and finishing here first would risk
+--     those (back = { title, expiresIn, count }): do the soonest ones
+--     everywhere first, come back for these later. With time to spare it
+--     says nothing, so each alt is done in one visit.
 Planner.EARLY_SWITCH_GAP = 3600 -- other alts' quests must expire >= 1h sooner
 
 -- mine (optional): this character's urgent quests still to do, soonest
@@ -390,20 +392,26 @@ function Planner.SwitchAdvice(plan, charKey, now, mine)
         before = mine[1].expiresAt - Planner.EARLY_SWITCH_GAP
     end
     local alts, quests, minutes, firstExp, first = 0, 0, 0, nil, nil
+    local hereMin = 0   -- this character's urgent work
+    local others = {}   -- { exp = soonest expiry that counts, min = whole visit }
     for _, step in ipairs((plan and plan.urgent and plan.urgent.steps) or {}) do
-        if step.charKey ~= charKey then
-            local n = 0
+        if step.charKey == charKey then
+            hereMin = hereMin + (step.minutes or 0)
+        else
+            local n, exp = 0, nil
             for _, b in ipairs(step.bundles or {}) do
                 if not b.later then
                     for _, q in ipairs(b.quests or {}) do
                         if not before or (q.expiresAt and q.expiresAt <= before) then
                             n = n + 1
                             if q.expiresAt and (not firstExp or q.expiresAt < firstExp) then firstExp = q.expiresAt end
+                            if q.expiresAt and (not exp or q.expiresAt < exp) then exp = q.expiresAt end
                         end
                     end
                 end
             end
             if n > 0 then
+                if exp then others[#others + 1] = { exp = exp, min = step.minutes or 0 } end
                 alts, quests = alts + 1, quests + n
                 -- whole step (incl. its later-expiring quests): errs on the safe side
                 minutes = minutes + (step.minutes or 0)
@@ -421,6 +429,17 @@ function Planner.SwitchAdvice(plan, charKey, now, mine)
         if #mine > 0 then
             -- only leave if the trip there (and back) fits before ours expire;
             -- otherwise finish here first, as before
+            -- finish here, then visit the others once each, soonest first:
+            -- if that gets to every sooner quest in time, no need to leave
+            -- (hereMin is all of this visit, so for RouteFor's "what if these
+            -- were left" it covers the quests done before that point too)
+            table.sort(others, function(x, y) return x.exp < y.exp end)
+            local sum, risky = hereMin, false
+            for _, o in ipairs(others) do
+                sum = sum + o.min
+                if sum * 60 >= (o.exp - now) * 0.75 then risky = true; break end
+            end
+            if not risky then return nil end
             local backIn = mine[1].expiresAt - now
             if minutes * 60 >= backIn * 0.75 then return nil end
             a.early = true
@@ -985,6 +1004,9 @@ local function Better(a, b, loggedIn)
     -- urgent work (Step 0 = 3, rest of its zone = 2) comes first whatever
     -- the alt priority; below that the user's alt priority wins
     if a.tier ~= b.tier and max(a.tier, b.tier) >= 2 then return a.tier > b.tier end
+    -- Step 0: soonest-expiring wave first, above alt priority (see AssignWaves)
+    local aw, bw = a.wave or 0, b.wave or 0
+    if aw ~= bw then return aw < bw end
     local ap, bp = Planner.PriorityRank(a.alt.char), Planner.PriorityRank(b.alt.char)
     if ap ~= bp then return ap > bp end
     if a.tier ~= b.tier then return a.tier > b.tier end
@@ -997,6 +1019,31 @@ local function Better(a, b, loggedIn)
     if la ~= lb then return la > lb end
     if a.alt.index ~= b.alt.index then return a.alt.index < b.alt.index end
     return tostring(a.zone) < tostring(b.zone)
+end
+
+-- Groups the Step 0 bundles into waves by their soonest expiry: each wave
+-- spans less than EARLY_SWITCH_GAP. SwitchAdvice sends you away from quests
+-- that expire that much later than another alt's, so the plan must put those
+-- alts first too: with any other order, the first alt in the plan can be one
+-- that sends you straight on to the next (going in circles).
+local function AssignWaves(bundles)
+    local urgent = {}
+    for _, b in ipairs(bundles) do
+        if b.urgentRun then
+            for _, q in ipairs(b.quests) do
+                if not b.soonest or q.expiresAt < b.soonest then b.soonest = q.expiresAt end
+            end
+            urgent[#urgent + 1] = b
+        end
+    end
+    table.sort(urgent, function(a, b) return a.soonest < b.soonest end)
+    local wave, start = 0, nil
+    for _, b in ipairs(urgent) do
+        if not start or b.soonest - start >= Planner.EARLY_SWITCH_GAP then
+            wave, start = wave + 1, b.soonest
+        end
+        b.wave = wave
+    end
 end
 
 function Planner.Build(db, now)
@@ -1218,6 +1265,7 @@ function Planner.Build(db, now)
 
     -- 2. greedy ordering: urgent first, then gold/min; ties favour alts that
     --    are already logged in, then the alt sort order.
+    AssignWaves(bundles)
     local remaining = bundles
     local loggedIn, allLogged = {}, {}
     local spent = 0

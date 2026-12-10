@@ -1240,6 +1240,7 @@ do
     local db = newDB()
     addChar(db, "A-R", { level = 90 })
     addChar(db, "B-R", { level = 90 })
+    db.settings.minutesPerQuest = 20 -- doing everything here first would risk B's 1h quest
     addQuest(db, 1, { gold = 500, hours = 1, zone = "Z1", mapID = 1 })   -- 1h left
     addQuest(db, 2, { gold = 500, hours = 5, zone = "Z2", mapID = 2 })   -- 5h left
     local plan = P.Build(db, NOW)
@@ -1253,12 +1254,23 @@ do
     check(a and math.abs(a.expiresIn - 1 * H) < 1, "first expiry in 1h")
     check(a and a.back and a.back.title == "Q2" and a.back.count == 1, "come back for Q2")
     check(a and a.back and math.abs(a.back.expiresIn - 5 * H) < 1, "Q2 expires in 5h")
+    -- with time to spare, finish here instead of coming back later
+    db.settings.minutesPerQuest = 4
+    plan = P.Build(db, NOW)
+    eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "time for both in one visit: stay")
+    eq(P.RouteFor(plan, "A-R", NOW).count, 1, "and the route has the 5h quest")
+    -- ...until it gets tight
+    local a2 = P.SwitchAdvice(P.Build(db, NOW + 35 * 60), "A-R", NOW + 35 * 60)
+    check(a2 and a2.early and a2.nextKey == "B-R", "25 min left on B's quest: switch")
+    db.settings.minutesPerQuest = 20
+    plan = P.Build(db, NOW)
     -- B never gets early advice while it still has the 1h quest
     eq(P.SwitchAdvice(plan, "B-R", NOW), nil, "B has the soonest quest: stay")
     -- expiries close together (1h vs 1h30): finish here first
     db.quests[2].expiresAt = NOW + 90 * 60
     plan = P.Build(db, NOW)
     eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "less than 1h apart: no early switch")
+    db.settings.minutesPerQuest = 4
     -- B's quest expires in 12 min, A's in 1h13m: B's ~9+ min trip fits
     db.quests[1].expiresAt = NOW + 12 * 60
     db.quests[2].expiresAt = NOW + 73 * 60
@@ -1276,6 +1288,52 @@ do
     db.chars["B-R"].completed[1] = NOW + 1 * H
     plan = P.Build(db, NOW)
     eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "nothing sooner elsewhere: stay and finish")
+end
+
+-- switching never goes in circles: wherever an alt is sent has work to do there
+-- (seen in-game: a finished alt -> Yakulto -> Yakulette, as Yakulto's only
+-- urgent quest expired 8h later than everyone else's)
+do
+    local db = newDB()
+    for _, k in ipairs({ "A-R", "B-R", "C-R", "D-R" }) do addChar(db, k, { level = 90 }) end
+    db.settings.minutesPerQuest = 30 -- tight, so the early switch applies
+    addQuest(db, 1, { gold = 100, hours = 3, zone = "Z1", mapID = 1 })
+    addQuest(db, 2, { gold = 900, hours = 11, zone = "Z2", mapID = 2 }) -- better gold, later
+    addQuest(db, 3, { gold = 500, hours = 7, zone = "Z3", mapID = 3 })
+    db.chars["A-R"].completed = { [1] = NOW + 3 * H, [3] = NOW + 7 * H }  -- only the 11h one left
+    db.chars["B-R"].completed = { [1] = NOW + 3 * H }                     -- 7h and 11h left
+    db.chars["D-R"].completed = { [1] = NOW + 3 * H, [2] = NOW + 11 * H, [3] = NOW + 7 * H } -- all done
+    db.chars["A-R"].priority = "high" -- must not jump the queue
+    local plan = P.Build(db, NOW)
+    eq(plan.urgent.steps[1].charKey, "C-R", "soonest-expiring alt is first in Step 0")
+    for _, k in ipairs({ "A-R", "B-R", "D-R" }) do
+        local a = P.SwitchAdvice(plan, k, NOW)
+        eq(a and a.nextKey, "C-R", k .. " is sent to the alt with the soonest quest")
+        local _, nxt = P.NextLogin(plan, k)
+        eq(nxt and nxt.charKey, "C-R", k .. ": next login agrees with the alert")
+    end
+    eq(P.SwitchAdvice(plan, "C-R", NOW), nil, "C has the soonest quest: stay")
+
+    -- follow the advice from D to the end, doing one quest per stop
+    local cur, hops, idle, hopped = "D-R", 0, 0, false
+    for _ = 1, 60 do
+        plan = P.Build(db, NOW)
+        local a = P.SwitchAdvice(plan, cur, NOW)
+        if a then
+            if hopped then idle = idle + 1 end -- sent on without doing anything
+            cur, hops, hopped = a.nextKey, hops + 1, true
+        else
+            local r = P.RouteFor(plan, cur, NOW)
+            local q = r.zones[1] and r.zones[1].quests[1]
+            if not q then break end
+            db.chars[cur].completed[q.questID] = q.expiresAt
+            hopped = false
+        end
+    end
+    eq(idle, 0, "never sent on from an alt without doing a quest there")
+    for _, k in ipairs({ "A-R", "B-R", "C-R" }) do
+        for id = 1, 3 do check(db.chars[k].completed[id], k .. " did quest " .. id) end
+    end
 end
 
 -- RouteFor: this alt's quests up to the next switch
@@ -1307,8 +1365,13 @@ do
     db = newDB()
     addChar(db, "A-R", { level = 90 })
     addChar(db, "B-R", { level = 90 })
+    db.settings.minutesPerQuest = 20 -- tight
     addQuest(db, 1, { gold = 500, hours = 1, zone = "Z1", mapID = 1 })
     addQuest(db, 2, { gold = 500, hours = 5, zone = "Z2", mapID = 2 })
+    db.settings.minutesPerQuest = 4 -- not tight: both in one visit
+    r = P.RouteFor(P.Build(db, NOW), "A-R", NOW)
+    eq(ids(r), "1,2", "time to spare: the route has both")
+    db.settings.minutesPerQuest = 20
     plan = P.Build(db, NOW)
     r = P.RouteFor(plan, "A-R", NOW)
     eq(ids(r), "1", "early switch: only the 1h quest")
