@@ -49,6 +49,7 @@ end
 -- still loading after 10s), so retry with backoff for ~2.5 minutes.
 local RETRY_DELAYS = { 2, 2, 3, 5, 8, 15, 30, 45, 60 }
 local MAX_RETRIES = #RETRY_DELAYS
+local LOADED_GAP = 10 -- seconds after a scan before loaded data starts another
 local MIN_INTERVAL = 60 -- seconds between event-triggered scans
 -- A quest must have been known this long before a scan that doesn't see it
 -- marks the character as locked out (avoids misjudging freshly spawned quests).
@@ -69,20 +70,41 @@ local FULL_REASONS = { login = true, manual = true, reset = true, zone = true, e
 local lastWasFull = false -- retries follow up the scan before them in the same mode
 local retries = 0
 local deferred = false
-local queued = false
+local queuedDue = nil -- GetTime() the queued scan is due, nil = none
+local queuedReason = nil
+local queueToken = 0
 local emptyRetries = 0
 local EMPTY_RETRY_DELAYS = { 15, 60, 180 } -- seconds, after an empty scan
 
--- At most one scan queued at a time; later triggers neither cancel nor
--- postpone it, so bursts of events can't starve the scan.
+-- At most one scan queued at a time. A sooner one replaces it (or a slow
+-- retry would hold up a zone change or turn-in for minutes); a later one is
+-- dropped, so bursts of events can't starve the scan. Retries never jump the
+-- queue: they back off on purpose. A full scan about to run (login: 5s) isn't
+-- replaced by a lighter one, nor rushed by it: the data needs to settle.
+local FULL_SOON = 5
 local function Schedule(delay, reason)
-    if queued or not (C_Timer and C_Timer.After) then return end
-    queued = true
+    if not (C_Timer and C_Timer.After) then return end
+    local due = GetTime() + delay
+    if queuedDue and (due >= queuedDue or reason == "retry") then return end
+    if queuedDue and FULL_REASONS[queuedReason] and not FULL_REASONS[reason]
+        and queuedDue - GetTime() <= FULL_SOON then
+        return
+    end
+    queuedDue, queuedReason = due, reason
+    queueToken = queueToken + 1
+    local token = queueToken
     C_Timer.After(delay, function()
-        queued = false
+        if token ~= queueToken then return end -- replaced
+        queuedDue = nil
         Scanner.Scan(reason)
     end)
 end
+Scanner._Schedule = Schedule
+
+-- Rewards read this session: the client drops loaded ones again, and asking
+-- for all of them every minute never ends. questID -> { money, expiresAt };
+-- a different expiry means the quest came back with a new reward.
+local knownReward = {}
 
 -- Midnight maps that aren't linked under Quel'Thalas in the map tree
 -- (standalone / flight-style maps in the 12.x UiMap data).
@@ -239,8 +261,16 @@ local function ProcessEntry(entry, now, mapID)
 
     local quests = ns.db.quests
     local have = api.HaveRewardData(id)
-    if not have then api.RequestRewardData(id) end
     local money = api.GetRewardMoney(id)
+    local known = knownReward[id]
+    if known and math.abs(known.expiresAt - (now + secs)) > 3600 then known = nil end
+    if have then
+        knownReward[id] = { money = money or 0, expiresAt = now + secs }
+    elseif known then
+        have, money = true, known.money
+    else
+        api.RequestRewardData(id)
+    end
 
     -- Rewards differ below max level (other quests give gold, other
     -- amounts): a low-level alt keeps its own (char.rewards[id] = copper,
@@ -565,8 +595,10 @@ function Scanner.Scan(reason, manual)
         return
     end
     instanceSkipLogged = false
-    if reason ~= "retry" then retries = 0 end
-    if reason ~= "empty" then emptyRetries = 0 end
+    -- (the once-a-minute quest log scan doesn't restart the reward retries)
+    if reason ~= "retry" and reason ~= "loaded" and reason ~= "quest log" then retries = 0 end
+    -- only a new situation restarts the backoff (not every quest log event)
+    if reason == "login" or reason == "manual" or reason == "zone" then emptyRetries = 0 end
 
     local now = ns.now()
     ns.Prune(now)
@@ -577,7 +609,7 @@ function Scanner.Scan(reason, manual)
     -- retries after a full scan stay full: right after login some maps load
     -- late, and a quick retry would skip them for up to FULL_EVERY
     local full = FULL_REASONS[reason] or not lastFull or (GetTime() - lastFull) > FULL_EVERY
-        or not next(productive) or (reason == "retry" and lastWasFull)
+        or not next(productive) or ((reason == "retry" or reason == "loaded") and lastWasFull)
     lastWasFull = full and true or false
     local mapList = fullList
     if not full then
@@ -708,6 +740,7 @@ function Scanner.Scan(reason, manual)
     end
     local isMax = (char.level or 0) >= (char.maxLevel or 90)
     char.scanEmpty = (not sawWQ and isMax and knownActive) or nil
+    if not char.scanEmpty then emptyRetries = 0 end
     if char.scanEmpty and emptyRetries < #EMPTY_RETRY_DELAYS then
         emptyRetries = emptyRetries + 1
         Schedule(EMPTY_RETRY_DELAYS[emptyRetries], "empty")
@@ -959,6 +992,11 @@ local function OnTurnedIn(questID, moneyReward)
             Log("progress: %s +%s", tostring(q.title), ns.Planner.GoldText(copper))
         end
         ns:Fire("DATA_UPDATED")
+    elseif Scanner.IsTimeable(questID) then
+        -- not stored yet (its reward hadn't loaded): still note it's done, or
+        -- this alt gets planned for it once another alt finds it
+        char.completed = char.completed or {}
+        char.completed[questID] = ns.now() + (api.GetTimeLeftSeconds(questID) or 86400)
     end
 end
 
@@ -1018,8 +1056,11 @@ f:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         -- QUEST_TURNED_IN: questID, xpReward, moneyReward
         OnTurnedIn(arg1, arg3)
     elseif event == "QUEST_DATA_LOAD_RESULT" then
-        -- reward data may have arrived; rescan (debounced) while retries remain
-        if retries > 0 and retries < MAX_RETRIES then Schedule(1, "retry") end
+        -- reward data may have arrived: rescan ahead of a slow retry, but not
+        -- for every one of a burst of these
+        if retries > 0 and retries < MAX_RETRIES and GetTime() - lastScan > LOADED_GAP then
+            Schedule(1, "loaded")
+        end
     elseif event == "PLAYER_REGEN_ENABLED" then
         if deferred then
             deferred = false

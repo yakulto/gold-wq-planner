@@ -1281,9 +1281,17 @@ do
     local s0
     for _, st in ipairs(plan.urgent.steps) do if st.charKey == "B-R" then s0 = st end end
     local saved = s0.minutes
-    s0.minutes = 60 -- B's urgent work: 1h, A's quest expires in 1h13m
+    s0.minutes = 60 -- can't all be done, but after 12 min it's over anyway
+    check(P.SwitchAdvice(plan, "A-R", NOW), "the trip is over when B's quests expire: still fits")
+    -- B's long work (3h50) runs until close to A's own 5h
+    local x1, x2 = db.quests[1].expiresAt, db.quests[2].expiresAt
+    db.quests[1].expiresAt, db.quests[2].expiresAt = NOW + 235 * 60, NOW + 300 * 60
+    plan = P.Build(db, NOW)
+    for _, st in ipairs(plan.urgent.steps) do if st.charKey == "B-R" then s0 = st end end
+    s0.minutes = 234
     eq(P.SwitchAdvice(plan, "A-R", NOW), nil, "B's work wouldn't fit before A's quest expires: stay")
     s0.minutes = saved
+    db.quests[1].expiresAt, db.quests[2].expiresAt = x1, x2
     -- B did it too: A's remaining urgent quest is its own, no switch
     db.chars["B-R"].completed[1] = NOW + 1 * H
     plan = P.Build(db, NOW)
@@ -1457,6 +1465,100 @@ do
     plan = P.Build(db, NOW)
     low = questIds(stepFor(plan, "Low-R"))
     check(low[2] and not low[3], "min gold filters the low alt's own amounts")
+end
+
+-- another alt's quest that can't be reached any more isn't planned
+do
+    local db = newDB()
+    addChar(db, "A-R"); addChar(db, "B-R")
+    addQuest(db, 1, { hours = 1 })
+    addQuest(db, 2, { hours = 5, zone = "Zone2" })
+    db.chars["A-R"].completed[1] = NOW + H
+    local function at(minsLeft)
+        local t = NOW + H - minsLeft * 60
+        local plan = P.Build(db, t, "A-R")
+        local sees = false
+        for _, st in ipairs(plan.urgent.steps) do
+            if st.charKey == "B-R" and questIds(st)[1] then sees = true end
+        end
+        return sees, P.SwitchAdvice(plan, "A-R", t)
+    end
+    local sees, a = at(15)
+    check(sees and a and a.nextKey == "B-R", "15 min left: B can still make it")
+    sees, a = at(5)
+    check(not sees, "5 min left: login + flight + quest = 9 min, dropped")
+    eq(a, nil, "and no alert for it")
+    -- the character being played is already there: never dropped
+    local t = NOW + H - 5 * 60
+    local plan = P.Build(db, t, "B-R")
+    check(questIds(plan.urgent.steps[1])[1], "own quest with 5 min left stays")
+end
+
+-- the character being played isn't charged a login out of today's time
+do
+    local db = newDB()
+    addChar(db, "A-R")
+    addQuest(db, 1, {})
+    P.SetToday(db, NOW, NOW + 10 * H, { kind = "mins", mins = 8 }) -- 3 + 4 min
+    eq(P.Build(db, NOW, "A-R").totals.laterQuests or 0, 0, "fits without a login")
+    eq(P.Build(db, NOW, "B-R").totals.laterQuests, 1, "doesn't fit with one")
+end
+
+-- a time choice survives the daily reset when it runs past it
+do
+    local db = newDB()
+    P.SetToday(db, NOW, NOW + H, { kind = "mins", mins = 180 })
+    local mins = P.BudgetNow(db, P.GetSettings(db), NOW + 2 * H)
+    eq(mins, 60, "an hour after the reset: an hour left")
+    local _, info = P.BudgetNow(db, P.GetSettings(db), NOW + 3 * H + 60)
+    check(info.timeUp, "then time's up, not asked again at once")
+    eq(P.TodayValid(db, NOW + 20 * H), nil, "lapsed the next day")
+    P.SetToday(db, NOW, NOW + 20 * H, { kind = "mins", mins = 60 })
+    check(P.TodayValid(db, NOW + 19 * H), "before the reset: still today's")
+    eq(P.TodayValid(db, NOW + 21 * H), nil, "lapses at the reset")
+end
+
+-- "12:30" late in the evening is just after midnight
+do
+    local base0 = os.time({ year = 2026, month = 3, day = 10, hour = 23, min = 0, sec = 0 })
+    local h, m, amb = P.ParseClock("12:30")
+    check(amb, "12:30 could be either")
+    eq(P.ClockTarget(base0, h, m, os.date, os.time, amb), base0 + 90 * 60, "12:30 at 23:00 -> 00:30")
+    eq(P.ClockTarget(base0 + 70 * 60, h, m, os.date, os.time, amb), base0 + 90 * 60, "12:30 at 00:10 -> 00:30")
+    eq(P.ClockTarget(base0 - 13 * H, h, m, os.date, os.time, amb), base0 - 13 * H + 150 * 60, "12:30 at 10:00 -> noon")
+    local _, _, pm = P.ParseClock("12:30pm")
+    check(not pm, "12:30pm is noon")
+end
+
+-- Step 0's count leaves out Special Assignments; time advice comes first
+do
+    local db = newDB()
+    addChar(db, "A-R")
+    addQuest(db, 1, { hours = 2 })
+    addQuest(db, 2, { hours = 2 }).special = true
+    db.today = { resetAt = NOW + 10 * H, untilAt = NOW - 60 }
+    local plan = P.Build(db, NOW, "A-R")
+    eq(plan.totals.urgentQuestCount, 1, "the Special Assignment isn't in Step 0")
+    check(plan.advice[1]:find("^Time's up"), "time's up is the first tip")
+end
+
+-- Route: nearest first, but soon-expiring before and specials after
+do
+    local rns = { Planner = P, now = function() return NOW end, RegisterCallback = function() end }
+    local oldMap = C_Map
+    C_Map = {
+        GetBestMapForUnit = function() return 1 end,
+        GetPlayerMapPosition = function() return { GetXY = function() return 0.1, 0.1 end } end,
+    }
+    assert(loadfile(base .. "/../Route.lua"))("GoldWQPlanner", rns)
+    local function q(id, x, hours, special)
+        return { questID = id, mapID = 1, x = x, y = x, expiresAt = NOW + hours * H, special = special }
+    end
+    local out = rns.Route._FromPlayer({ q(1, 0.5, 10), q(2, 0.2, 10), q(3, 0.9, 0.5), q(4, 0.1, 50, true) })
+    local ids = {}
+    for _, e in ipairs(out) do ids[#ids + 1] = e.questID end
+    eq(table.concat(ids, ","), "3,1,2,4", "route order")
+    C_Map = oldMap
 end
 
 print(string.format("%d passed, %d failed", passed, failed))

@@ -3,11 +3,15 @@
 -- another machine (addons can't read or write files themselves).
 --   /goldwq export -> a window with the string to copy
 --   /goldwq import -> a window to paste it into; importing MERGES:
---     alts:    the newer scan wins (lastScan)
+--     alts:    the newer scan wins (lastScan) for level, gold etc.; finished
+--              quests and per-quest rewards are combined; your include /
+--              priority choices stay
 --     quests:  the newer sighting wins (lastSeen); earliest firstSeen kept
 --     timing:  per average, the side with more samples
 --     your quest times, hidden quests, learned SA IDs: combined (import wins)
 --     settings: taken from the import; window positions stay local
+--     Malformed fields are dropped, and the merge happens on a copy that
+--     replaces your data only if it worked.
 -- Format: "GWQP1:z:" + base64(compressed) when the client has
 -- C_EncodingUtil, else "GWQP1:b:" + base64 (uncompressed). The payload is a
 -- small self-made serialization (no code is ever run from an import).
@@ -188,6 +192,142 @@ function Transfer.Decode(str)
 end
 
 ---------------------------------------------------------------------------
+-- Sanitising: an import is data from outside, so keep only well-typed fields
+---------------------------------------------------------------------------
+local function IsNum(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function IsScalar(v)
+    local t = type(v)
+    return t == "string" or t == "boolean" or (t == "number" and IsNum(v))
+end
+
+local function KeyOK(k)
+    return type(k) == "string" or IsNum(k)
+end
+
+-- table of key -> value where every value has valType ("any" = any scalar)
+local function CleanMap(t, valType)
+    local out = {}
+    if type(t) ~= "table" then return out end
+    for k, v in pairs(t) do
+        if KeyOK(k) then
+            if valType == "any" then
+                if IsScalar(v) then out[k] = v end
+            elseif valType == "number" then
+                if IsNum(v) then out[k] = v end
+            elseif type(v) == valType then
+                out[k] = v
+            end
+        end
+    end
+    return out
+end
+
+-- a record: fields in `types` must have that type (else dropped); other
+-- scalar fields are kept; other tables are dropped unless named in `maps`
+-- (name -> value type) or `flat` (name -> true, a flat table of scalars)
+local function CleanRecord(t, types, maps, flat)
+    local out = {}
+    for k, v in pairs(t) do
+        if type(k) == "string" then
+            local want = types[k]
+            if maps and maps[k] then
+                if type(v) == "table" then out[k] = CleanMap(v, maps[k]) end
+            elseif flat and flat[k] then
+                if type(v) == "table" then out[k] = CleanMap(v, "any") end
+            elseif want then
+                if want == "number" then
+                    if IsNum(v) then out[k] = v end
+                elseif type(v) == want then
+                    out[k] = v
+                end
+            elseif IsScalar(v) then
+                out[k] = v
+            end
+        end
+    end
+    return out
+end
+
+local CHAR_TYPES = { level = "number", maxLevel = "number", gold = "number", lastScan = "number",
+    name = "string", realm = "string", class = "string", priority = "string",
+    wqUnlocked = "boolean", include = "boolean" }
+local CHAR_MAPS = { completed = "number", locked = "number", rewards = "number", saNeed = "number" }
+local CHAR_FLAT = { timing = true }
+local QUEST_TYPES = { gold = "number", lastSeen = "number", firstSeen = "number", expiresAt = "number",
+    mapID = "number", wpMapID = "number", x = "number", y = "number", title = "string",
+    lowGold = "boolean", special = "boolean" }
+local PROGRESS_TYPES = { resetAt = "number", gold = "number", quests = "number" }
+
+local function CleanRecords(src, keyType, types, maps, flat)
+    local out = {}
+    if type(src) ~= "table" then return out end
+    for k, v in pairs(src) do
+        if (keyType == "string" and type(k) == "string" or keyType ~= "string" and KeyOK(k))
+            and type(v) == "table" then
+            out[k] = CleanRecord(v, types, maps, flat)
+        end
+    end
+    return out
+end
+
+-- Returns a fresh table holding only the well-typed parts of an imported
+-- data table. Never errors.
+local function Sanitize(data)
+    local out = {}
+    if type(data) ~= "table" then return out end
+    out.chars = CleanRecords(data.chars, "string", CHAR_TYPES, CHAR_MAPS, CHAR_FLAT)
+    out.quests = CleanRecords(data.quests, "any", QUEST_TYPES)
+    if type(data.timing) == "table" then
+        local T, I = {}, data.timing
+        for _, k in ipairs({ "overall", "gap", "zone", "login" }) do
+            if type(I[k]) == "table" then T[k] = CleanMap(I[k], "any") end
+        end
+        T.quests = {}
+        if type(I.quests) == "table" then
+            for id, st in pairs(I.quests) do
+                if KeyOK(id) and type(st) == "table" then T.quests[id] = CleanMap(st, "any") end
+            end
+        end
+        out.timing = T
+    end
+    out.manualMinutes = CleanMap(data.manualMinutes, "number")
+    out.hiddenQuests = CleanMap(data.hiddenQuests, "boolean")
+    out.saLearned = {}
+    if type(data.saLearned) == "table" then
+        for title, ids in pairs(data.saLearned) do
+            if type(title) == "string" and type(ids) == "table" then
+                local inner = {}
+                for id, v in pairs(ids) do
+                    if IsNum(id) and v == true then inner[id] = true end
+                end
+                out.saLearned[title] = inner
+            end
+        end
+    end
+    if type(data.settings) == "table" then
+        local defaults = ns.Planner and ns.Planner.DEFAULT_SETTINGS
+        out.settings = {}
+        for k, v in pairs(data.settings) do
+            if type(k) == "string" and IsScalar(v) then
+                -- known keys must match the default's type; unknown keys
+                -- are dropped (every setting the addon saves has a default)
+                if defaults == nil or (defaults[k] ~= nil and type(defaults[k]) == type(v)) then
+                    out.settings[k] = v
+                end
+            end
+        end
+    end
+    if type(data.progress) == "table" then
+        out.progress = CleanRecord(data.progress, PROGRESS_TYPES)
+    end
+    return out
+end
+Transfer._Sanitize = Sanitize
+
+---------------------------------------------------------------------------
 -- Merge
 ---------------------------------------------------------------------------
 local function MoreSamples(a, b)
@@ -196,23 +336,65 @@ local function MoreSamples(a, b)
     return ((b.n or 0) > (a.n or 0)) and b or a
 end
 
--- Merges imported data into db. Returns a summary table.
-function Transfer.Merge(db, data)
-    local sum = { charsNew = 0, charsUpdated = 0, questsNew = 0, questsUpdated = 0 }
-    db.chars = db.chars or {}
-    db.quests = db.quests or {}
-    for key, c in pairs(type(data.chars) == "table" and data.chars or {}) do
-        if type(c) == "table" then
-            local mine = db.chars[key]
-            if type(mine) ~= "table" then
-                db.chars[key] = c
-                sum.charsNew = sum.charsNew + 1
-            elseif (c.lastScan or 0) > (mine.lastScan or 0) then
-                db.chars[key] = c
-                sum.charsUpdated = sum.charsUpdated + 1
+-- a quest only a low-level alt saw: listed, but no real gold known
+local function WeakGold(q)
+    return q.lowGold and (q.gold or 0) == 0
+end
+
+-- A completion is id -> the quest's expiry (Prune drops it 10 minutes after).
+-- Skip one that is already stale, or that belongs to an earlier run of a
+-- repeating quest (the stored quest now expires later than the completion;
+-- by hours, as a Special Assignment's time is only known to about an hour).
+local SAME_RUN = 2 * 3600
+local function CompletionValid(id, exp, now, quests)
+    if type(exp) ~= "number" then return false end
+    if now and exp < now - 600 then return false end
+    local q = quests and quests[id]
+    if type(q) == "table" and type(q.expiresAt) == "number" and q.expiresAt > exp + SAME_RUN then
+        return false
+    end
+    return true
+end
+
+-- fields of an alt that are combined rather than taken from the newer scan
+local CHAR_COMBINED = { completed = true, rewards = true, include = true, priority = true, timing = true }
+
+local function MergeChar(mine, c, now, quests)
+    local newer = (c.lastScan or 0) > (mine.lastScan or 0)
+    if newer then
+        for k, v in pairs(c) do
+            if not CHAR_COMBINED[k] then mine[k] = v end
+        end
+        mine.scanEmpty = c.scanEmpty -- cleared by a good scan
+    end
+    if type(c.completed) == "table" then
+        if type(mine.completed) ~= "table" then mine.completed = {} end
+        for id, exp in pairs(c.completed) do
+            if CompletionValid(id, exp, now, quests)
+                and (type(mine.completed[id]) ~= "number" or exp > mine.completed[id]) then
+                mine.completed[id] = exp
             end
         end
     end
+    if type(c.rewards) == "table" then
+        if type(mine.rewards) ~= "table" then mine.rewards = {} end
+        for id, v in pairs(c.rewards) do
+            if newer or mine.rewards[id] == nil then mine.rewards[id] = v end
+        end
+    end
+    if mine.include == nil then mine.include = c.include end
+    if mine.priority == nil then mine.priority = c.priority end
+    local t = MoreSamples(mine.timing, c.timing)
+    if t ~= nil then mine.timing = t end
+    return newer
+end
+
+-- Merges imported data into db. Returns a summary table.
+function Transfer.Merge(db, data)
+    local sum = { charsNew = 0, charsUpdated = 0, questsNew = 0, questsUpdated = 0 }
+    local now = ns.now and ns.now() or nil
+    if type(db.chars) ~= "table" then db.chars = {} end
+    if type(db.quests) ~= "table" then db.quests = {} end
     for id, q in pairs(type(data.quests) == "table" and data.quests or {}) do
         if type(q) == "table" then
             local mine = db.quests[id]
@@ -221,7 +403,16 @@ function Transfer.Merge(db, data)
                 sum.questsNew = sum.questsNew + 1
             else
                 local first = math.min(mine.firstSeen or math.huge, q.firstSeen or math.huge)
-                if (q.lastSeen or 0) > (mine.lastSeen or 0) then
+                local importNewer = (q.lastSeen or 0) > (mine.lastSeen or 0)
+                local winner, other = mine, q
+                if importNewer then winner, other = q, mine end
+                -- a low-level alt's sighting has no gold: don't let it zero
+                -- a real amount (and the reverse: real gold fills in a gap)
+                if WeakGold(winner) and (other.gold or 0) > 0 and not WeakGold(other) then
+                    winner.gold = other.gold
+                    winner.lowGold = other.lowGold
+                end
+                if importNewer then
                     db.quests[id] = q
                     sum.questsUpdated = sum.questsUpdated + 1
                 end
@@ -229,25 +420,46 @@ function Transfer.Merge(db, data)
             end
         end
     end
+    for key, c in pairs(type(data.chars) == "table" and data.chars or {}) do
+        if type(c) == "table" then
+            local mine = db.chars[key]
+            if type(mine) ~= "table" then
+                db.chars[key] = c
+                sum.charsNew = sum.charsNew + 1
+            elseif MergeChar(mine, c, now, db.quests) then
+                sum.charsUpdated = sum.charsUpdated + 1
+            end
+        end
+    end
     if type(data.timing) == "table" then
-        db.timing = db.timing or {}
+        if type(db.timing) ~= "table" then db.timing = {} end
         local T, I = db.timing, data.timing
         for _, k in ipairs({ "overall", "gap", "zone", "login" }) do
             T[k] = MoreSamples(T[k], I[k])
         end
-        T.quests = T.quests or {}
+        if type(T.quests) ~= "table" then T.quests = {} end
         for id, st in pairs(type(I.quests) == "table" and I.quests or {}) do
             T.quests[id] = MoreSamples(T.quests[id], st)
         end
     end
-    for _, k in ipairs({ "manualMinutes", "hiddenQuests", "saLearned" }) do
+    for _, k in ipairs({ "manualMinutes", "hiddenQuests" }) do
         if type(data[k]) == "table" then
-            db[k] = db[k] or {}
+            if type(db[k]) ~= "table" then db[k] = {} end
             for id, v in pairs(data[k]) do db[k][id] = v end
         end
     end
+    if type(data.saLearned) == "table" then
+        -- title -> { [questID] = true }: merge the inner tables
+        if type(db.saLearned) ~= "table" then db.saLearned = {} end
+        for title, ids in pairs(data.saLearned) do
+            if type(ids) == "table" then
+                if type(db.saLearned[title]) ~= "table" then db.saLearned[title] = {} end
+                for id, v in pairs(ids) do db.saLearned[title][id] = v end
+            end
+        end
+    end
     if type(data.settings) == "table" then
-        db.settings = db.settings or {}
+        if type(db.settings) ~= "table" then db.settings = {} end
         for k, v in pairs(data.settings) do db.settings[k] = v end
     end
     local p, ip = db.progress, data.progress
@@ -258,14 +470,55 @@ function Transfer.Merge(db, data)
     return sum
 end
 
+local function DeepCopy(v, depth)
+    if type(v) ~= "table" then return v end
+    if depth > 12 then error("data too deep") end
+    local out = {}
+    for k, x in pairs(v) do out[k] = DeepCopy(x, depth + 1) end
+    return out
+end
+
+-- Make dst hold exactly src's contents, keeping dst's own table (and those
+-- of its subtables) so references held elsewhere stay valid.
+local function SyncInto(dst, src)
+    for k in pairs(dst) do
+        if src[k] == nil then dst[k] = nil end
+    end
+    for k, v in pairs(src) do
+        if type(v) == "table" and type(dst[k]) == "table" then
+            SyncInto(dst[k], v)
+        else
+            dst[k] = v
+        end
+    end
+end
+
 -- Import a pasted string into the live data. Returns ok, message.
+-- The merge runs on a copy and is swapped in only if it succeeded, so a bad
+-- import leaves the data untouched.
 function Transfer.Import(str)
     if not ns.db then return false, "addon data not loaded" end
     local data, err = Transfer.Decode(str)
     if not data then return false, err end
-    local s = Transfer.Merge(ns.db, data)
-    if ns.Prune then ns.Prune(ns.now()) end
+    local db = ns.db
+    local ok, s, work = pcall(function()
+        local clean = Sanitize(data)
+        local w = {}
+        for _, k in ipairs(EXPORT_KEYS) do w[k] = DeepCopy(db[k], 0) end
+        return Transfer.Merge(w, clean), w
+    end)
+    if not ok then return false, "damaged export (" .. tostring(s) .. ")" end
+    for _, k in ipairs(EXPORT_KEYS) do
+        if type(work[k]) == "table" and type(db[k]) == "table" then
+            SyncInto(db[k], work[k])
+        else
+            db[k] = work[k]
+        end
+    end
+    if ns.Prune then pcall(ns.Prune, ns.now()) end
     ns:Fire("DATA_UPDATED")
+    -- refresh this alt's own data (the import may have replaced its record)
+    if ns.Scanner and ns.Scanner.Scan then pcall(ns.Scanner.Scan, "import") end
     return true, string.format("imported: %d new / %d updated alts, %d new / %d updated quests.",
         s.charsNew, s.charsUpdated, s.questsNew, s.questsUpdated)
 end

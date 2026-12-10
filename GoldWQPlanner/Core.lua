@@ -96,7 +96,7 @@ local planCache, planAt = nil, 0
 function ns.GetPlan()
     local now = ns.now()
     if ns.planDirty or not planCache or (now - planAt) > 30 then
-        planCache = ns.Planner.Build(ns.db, now)
+        planCache = ns.Planner.Build(ns.db, now, ns.charKey)
         planAt = now
         ns.planDirty = false
     end
@@ -466,6 +466,13 @@ local SWITCH_REPEAT = 600
 local switchKey, switchAt = nil, 0
 local switchReady = false -- not before the login reminder has run
 
+-- What makes it a new alert. Not the quest count: that changes by itself as
+-- quests expire. "Done here" is said once, whoever turns out to be next.
+local function SwitchKey(a)
+    if a.kind == "done" then return "done" end
+    return a.kind .. (a.early and "-early|" or "|") .. tostring(a.nextKey)
+end
+
 local function SwitchCheck()
     if not (switchReady and ns.db and ns.charKey and ns.Planner) then return end
     local st = ns.Planner.GetSettings(ns.db)
@@ -474,7 +481,7 @@ local function SwitchCheck()
     local now = ns.now()
     local a = ns.Planner.SwitchAdvice(ns.GetPlan(), ns.charKey, now)
     if not a then switchKey = nil; return end
-    local key = a.kind .. "|" .. tostring(a.nextKey) .. "|" .. tostring(a.quests)
+    local key = SwitchKey(a)
     local repeatDue = a.kind == "urgent" and (now - switchAt) >= SWITCH_REPEAT
     if key == switchKey and not repeatDue then return end
     switchKey, switchAt = key, now
@@ -534,7 +541,7 @@ ns:RegisterCallback("LOGIN", function()
         -- nothing left; don't repeat that, but do raise the urgent case
         local a = ns.db and ns.charKey and ns.Planner.SwitchAdvice(ns.GetPlan(), ns.charKey, ns.now())
         if a and a.kind == "done" then
-            switchKey = a.kind .. "|" .. tostring(a.nextKey) .. "|" .. tostring(a.quests)
+            switchKey = SwitchKey(a)
         end
         switchReady = true
         SwitchCheck()
