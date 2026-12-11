@@ -76,7 +76,8 @@ function Route.SetWaypoints(quests, keepPin)
     if TT then
         for i, q in ipairs(list) do
             local ok, uid = pcall(TT.AddWaypoint, TT, q.mapID, q.x, q.y, {
-                title = string.format("%d. %s", i, tostring(q.title)),
+                title = string.format("%d. %s%s", i, tostring(q.title),
+                    q.forUnlock and " (to unlock the Special Assignment)" or ""),
                 persistent = false, minimap = true, world = true, crazy = (i == 1),
             })
             if ok and uid then uids[#uids + 1] = uid end
@@ -96,24 +97,69 @@ function Route.SetWaypoints(quests, keepPin)
 end
 
 -- Start the first zone at the quest nearest to the player (when they're on
--- that zone's map); the plan's walking order otherwise. Quests about to expire
+-- that continent); the plan's walking order otherwise. Quests about to expire
 -- still come first, and Special Assignments (which the others unlock) last.
 local HURRY = 3600
-local function FromPlayer(quests)
-    if #quests < 2 or not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then
-        return quests
-    end
-    local mapID = quests[1].mapID
-    for _, q in ipairs(quests) do
-        if q.mapID ~= mapID or type(q.x) ~= "number" or type(q.y) ~= "number" then return quests end
-    end
-    local ok, px, py = pcall(function()
-        if C_Map.GetBestMapForUnit("player") ~= mapID then return nil end
-        local pos = C_Map.GetPlayerMapPosition(mapID, "player")
-        if not pos then return nil end
-        return pos:GetXY()
+local lastUnlock = {} -- questIDs last routed only to unlock a Special Assignment
+
+-- World position of a quest row or the player ({ inst, wa, wb } = already in
+-- yards): instance, a, b. Map positions can't be compared between maps (The
+-- Coiled Isle's quests are listed on Zul'Aman's), these can.
+local function World(p)
+    if p.inst then return p.inst, p.wa, p.wb end
+    local inst, a, b
+    pcall(function()
+        local i, pos = C_Map.GetWorldPosFromMapPos(p.mapID, CreateVector2D(p.x, p.y))
+        if i and pos then
+            local x, y = pos:GetXY()
+            inst, a, b = i, x, y
+        end
     end)
-    if not (ok and px and py) then return quests end
+    return inst, a, b
+end
+
+-- Yards between two positions, or nil (unknown, or another continent).
+local function Yards(a, b)
+    local i1, a1, b1 = World(a)
+    local i2, a2, b2 = World(b)
+    if not (i1 and i1 == i2 and a1 and b1 and a2 and b2) then return nil end
+    return math.sqrt((a1 - a2) ^ 2 + (b1 - b2) ^ 2)
+end
+
+local function Player()
+    local p
+    pcall(function()
+        local a, b, _, inst = UnitPosition("player")
+        if a and b and inst then p = { inst = inst, wa = a, wb = b } end
+    end)
+    return p
+end
+
+-- for Planner.WithUnlockQuests
+local function Extra()
+    return { doable = ns.Scanner and ns.Scanner.doable, prefer = lastUnlock, from = Player(),
+             hidden = ns.db.hiddenQuests, now = ns.now(), dist = Yards }
+end
+
+local function RememberUnlock(quests)
+    lastUnlock = {}
+    for _, q in ipairs(quests or {}) do
+        if q.forUnlock then lastUnlock[q.questID] = true end
+    end
+end
+
+local function MissingText(n)
+    return string.format("%d more world %s needed to unlock a Special Assignment, but none known there right now.",
+        n, n == 1 and "quest is" or "quests are")
+end
+
+local function FromPlayer(quests)
+    if #quests < 2 then return quests end
+    local from = Player()
+    if not from then return quests end
+    for _, q in ipairs(quests) do
+        if not Yards(from, q) then return quests end
+    end
     local now = ns.now()
     local groups = { {}, {}, {} } -- hurry, normal, special
     for _, q in ipairs(quests) do
@@ -121,14 +167,15 @@ local function FromPlayer(quests)
         groups[g][#groups[g] + 1] = q
     end
     local out = {}
-    local from = { x = px, y = py, mapID = mapID }
     for _, group in ipairs(groups) do
-        local list = { from }
-        for _, q in ipairs(group) do list[#list + 1] = q end
-        local ordered = ns.Planner.OrderByRoute(list)
-        for i = 2, #ordered do
-            out[#out + 1] = ordered[i]
-            from = ordered[i]
+        while #group > 0 do
+            local best, bestD
+            for i, q in ipairs(group) do
+                local d = Yards(from, q)
+                if not bestD or d < bestD then best, bestD = i, d end
+            end
+            from = table.remove(group, best)
+            out[#out + 1] = from
         end
     end
     return out
@@ -156,7 +203,8 @@ end
 -- in a way worth saying (finished / switch).
 local function Apply(quiet)
     if not (ns.db and ns.charKey) then return end
-    local route = ns.Planner.RouteFor(ns.GetPlan(), ns.charKey, ns.now())
+    if not quiet then lastUnlock = {} end -- asked for: pick afresh
+    local route = ns.Planner.RouteFor(ns.GetPlan(), ns.charKey, ns.now(), Extra())
     if route.count == 0 then
         -- (don't wipe zone-row waypoints when no route was running)
         if active then Route.Stop(true) end
@@ -181,6 +229,27 @@ local function Apply(quiet)
         local zq = (i == 1) and FromPlayer(z.quests) or z.quests
         for _, q in ipairs(zq) do quests[#quests + 1] = q end
     end
+    RememberUnlock(quests)
+    if ns.Log then
+        local me = Player()
+        local function at(q)
+            local d = me and Yards(me, q)
+            return string.format("%s %s (map %s %.2f,%.2f%s)", tostring(q.questID), tostring(q.title),
+                tostring(q.mapID), q.x or 0, q.y or 0, d and string.format(", %d yd", d) or "")
+        end
+        local line = {}
+        for i, q in ipairs(quests) do
+            if i <= 6 then line[i] = at(q) .. (q.forUnlock and "*" or "") end
+        end
+        ns.Log("route: %s", table.concat(line, " > "))
+        if next(lastUnlock) and not quiet then
+            for _, d in pairs(ns.Scanner.doable) do
+                if d.zoneKey == route.zones[1].zoneKey then
+                    ns.Log("  could do: %s%s", at(d), d.elite and " elite" or "")
+                end
+            end
+        end
+    end
     local n, tomtom, located = Route.SetWaypoints(quests, quiet)
     active = true
     if ns.UI and ns.UI.UpdateRoute then ns.UI.UpdateRoute() end
@@ -202,6 +271,7 @@ local function Apply(quiet)
     end
     if n > 0 then msg = msg .. (tail and (", " .. tail .. ".") or ".") end
     ns.print(msg)
+    if (route.missing or 0) > 0 and ns.Scanner.scanned then ns.print(MissingText(route.missing)) end
 end
 
 function Route.IsActive() return active end
@@ -211,6 +281,7 @@ function Route.Start() Apply(false) end
 function Route.Stop(silent)
     local was = active
     active, lastKey = false, nil
+    lastUnlock = {}
     ClearOwn()
     if was and not silent then ns.print("Route cleared.") end
     if ns.UI and ns.UI.UpdateRoute then ns.UI.UpdateRoute() end
@@ -223,7 +294,14 @@ end
 -- Zone row click (Plan tab): that zone only; replaces any running route.
 function Route.Zone(b)
     if active then Route.Stop(true) end
-    local n, tomtom, located, first = Route.SetWaypoints(b and b.quests)
+    local quests = b and b.quests or {}
+    local ex, missing = Extra(), 0
+    ex.planned = {}
+    for _, q in ipairs(quests) do ex.planned[q.questID] = true end
+    for id in pairs(ns.Planner.PlannedFor(ns.GetPlan(), ns.charKey)) do ex.planned[id] = true end
+    if b then quests, missing = ns.Planner.WithUnlockQuests(quests, b.zoneKey, ex.doable, ex) end
+    RememberUnlock(quests)
+    local n, tomtom, located, first = Route.SetWaypoints(quests)
     if located == 0 then
         ns.print("No location stored for these quests.")
     elseif n == 0 then
@@ -233,6 +311,7 @@ function Route.Zone(b)
     else
         ns.print("Waypoint set: " .. tostring(first and first.title))
     end
+    if missing > 0 and located > 0 and ns.Scanner.scanned then ns.print(MissingText(missing)) end
 end
 
 -- follow the plan: turn-ins and rescans move the route on

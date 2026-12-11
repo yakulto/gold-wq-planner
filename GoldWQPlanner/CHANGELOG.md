@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- **Route to a locked Special Assignment** went straight to its icon. It now stops at the world quests needed to unlock it first, including ones without gold (also when clicking a zone row).
 - **Unreachable quests**: another alt's quest that would expire before you could log in, fly there and finish it no longer triggers a switch or appears in the plan. The "does the trip fit" check for an early switch counts only the quests at risk.
 - The character you're playing is no longer charged a login out of **Time today**. A time picked shortly before the daily reset now holds across it. "12:30" typed late in the evening means just after midnight.
 - **Import** no longer loses data: finished quests, low-level rewards and timing are combined, your include / priority choices stay, a low-level alt's sighting doesn't zero a quest's gold, and a damaged string leaves your data untouched.

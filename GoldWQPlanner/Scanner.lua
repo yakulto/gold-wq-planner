@@ -238,6 +238,36 @@ local function Inspect(entry)
     return special and true or false, flags, title
 end
 
+-- World quests of any reward this character can do now: the ones without gold
+-- aren't stored, but a locked Special Assignment needs them done first, and
+-- the Route leads there. This session and character only.
+-- questID -> { questID, title, mapID, x, y, zoneKey, expiresAt, elite }
+local doable = {}
+Scanner.doable = doable
+
+local function NoteDoable(entry, now, mapID)
+    local id = entry.questID
+    local was = doable[id]
+    doable[id] = nil
+    if not api.IsWorldQuest(id) or api.IsCompleted(id) then return end
+    local special, flags, title = Inspect(entry)
+    -- world bosses and "Lair:" quests don't count toward an unlock; the rest
+    -- here take other things than flying over and doing it
+    if special or flags.worldBoss or flags.pvp or flags.petBattle or flags.profession
+        or flags.dungeon or (type(title) == "string" and title:sub(1, 5) == "Lair:") then
+        return
+    end
+    local known = ns.db.quests[id]
+    local secs = api.GetTimeLeftSeconds(id)
+    local expiresAt = secs and now + secs or (known and known.expiresAt) or (was and was.expiresAt)
+    if not expiresAt or expiresAt <= now or not (entry.x and entry.y) then return end
+    doable[id] = {
+        questID = id, title = title or ("Quest " .. id),
+        mapID = mapID, x = entry.x, y = entry.y, zoneKey = Scanner.ZoneKeyOf(id),
+        expiresAt = expiresAt, elite = flags.elite or nil,
+    }
+end
+
 -- Returns: sawWorldQuest (bool), pendingReward (bool), reason (string, for /goldwq debug)
 local function ProcessEntry(entry, now, mapID)
     local id = entry.questID
@@ -633,9 +663,17 @@ function Scanner.Scan(reason, manual)
             if #list > 0 then mapLoaded[mapID] = true end
             for _, entry in ipairs(list) do
                 local id = entry and entry.questID
+                -- listed on a neighbour's map first: use the position on its
+                -- own map, so distances within a zone can be compared
+                if id and seen[id] and entry.x and entry.y and api.GetQuestZoneID(id) == mapID then
+                    local d, q = doable[id], ns.db.quests[id]
+                    if d then d.mapID, d.x, d.y = mapID, entry.x, entry.y end
+                    if q and q.lastSeen == now then q.wpMapID, q.x, q.y = mapID, entry.x, entry.y end
+                end
                 if id and not seen[id] and Wanted(entry, mapSet) then
                     seen[id] = true
                     local ok, saw, pend = pcall(ProcessEntry, entry, now, mapID)
+                    pcall(NoteDoable, entry, now, mapID)
                     if ok then
                         if saw then sawWQ = true end
                         if pend then pending = pending + 1 end
@@ -643,6 +681,12 @@ function Scanner.Scan(reason, manual)
                 end
             end
         end
+    end
+
+    if next(mapLoaded) then Scanner.scanned = true end
+    -- gone from a map that did load: expired, done or not available here
+    for id, d in pairs(doable) do
+        if not seen[id] and (mapLoaded[d.mapID] or d.expiresAt <= now) then doable[id] = nil end
     end
 
     local poiSA = 0
@@ -959,7 +1003,7 @@ local function CountTowardUnlock(char, questID)
     local mapID = api.GetQuestZoneID(questID)
     local rec = ns.db.quests[questID]
     local _, zone = TopZone(mapID)
-    zone = zone or (rec and (rec.zoneKey or rec.zone))
+    zone = zone or (rec and (rec.zoneKey or rec.zone)) or (doable[questID] and doable[questID].zoneKey)
     if not zone then return false end
     local changed = false
     for key, n in pairs(char.saNeed) do
@@ -978,7 +1022,9 @@ local function OnTurnedIn(questID, moneyReward)
     if not ns.db then return end
     local q = ns.db.quests[questID]
     local char = ns.RegisterCurrentChar()
-    if CountTowardUnlock(char, questID) then
+    local counted = CountTowardUnlock(char, questID)
+    doable[questID] = nil
+    if counted then
         ns:Fire("DATA_UPDATED")
         Schedule(3, "turnin") -- confirm from the map tooltip
     end

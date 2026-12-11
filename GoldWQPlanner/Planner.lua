@@ -486,14 +486,92 @@ function Planner.SwitchAdvice(plan, charKey, now, mine)
     return nil
 end
 
+-- The questIDs in this character's plan (later ones too).
+function Planner.PlannedFor(plan, charKey)
+    local ids = {}
+    for _, list in ipairs({ (plan and plan.urgent and plan.urgent.steps) or {}, (plan and plan.steps) or {} }) do
+        for _, step in ipairs(list) do
+            if step.charKey == charKey then
+                for _, b in ipairs(step.bundles or {}) do
+                    for _, q in ipairs(b.quests or {}) do ids[q.questID] = true end
+                end
+            end
+        end
+    end
+    return ids
+end
+
+-- Distance between two map positions, as a fraction of the map; nil when
+-- they're on different maps (Route.lua passes real distances instead).
+local function MapDistance(a, b)
+    if not (a.x and a.y and b.x and b.y) or a.mapID ~= b.mapID then return nil end
+    return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
+end
+
+-- Adds the extra world quests (no gold) a locked Special Assignment in these
+-- quests still needs, right before it.
+-- quests = a zone's plan rows in order; doable = Scanner.doable (questID ->
+-- record); opts = { now, planned = questIDs to leave out, prefer = questIDs
+-- picked last time (so the choice doesn't change while walking there),
+-- from = { mapID, x, y } the player, hidden = db.hiddenQuests,
+-- dist = function(a, b) -> distance or nil }
+-- Returns the new list, and how many needed quests weren't found.
+function Planner.WithUnlockQuests(quests, zoneKey, doable, opts)
+    local sa
+    for i, q in ipairs(quests) do
+        if q.special and q.unlockNeed then sa = i; break end
+    end
+    if not sa then return quests, 0 end
+    local now, prefer = opts.now, opts.prefer or {}
+    local planned, hidden = opts.planned or {}, opts.hidden or {}
+    local pool = {}
+    for id, d in pairs(doable or {}) do
+        if d.zoneKey == zoneKey and not d.elite and not planned[id] and not hidden[id]
+            and d.expiresAt - now > 300 then
+            pool[#pool + 1] = d
+        end
+    end
+    -- nearest next (elites are never picked)
+    local dist = opts.dist or MapDistance
+    local cur = quests[sa - 1] or opts.from
+    -- (coming from elsewhere: whatever is near the Special Assignment)
+    if not (cur and dist(cur, quests[sa])) then cur = quests[sa] end
+    local out = {}
+    for i = 1, sa - 1 do out[i] = quests[i] end
+    local need = quests[sa].unlockNeed
+    while need > 0 and #pool > 0 do
+        local best, bestRank, bestD
+        for i, d in ipairs(pool) do
+            local rank = prefer[d.questID] and 0 or 1
+            local far = dist(cur, d) or math.huge
+            if not best or rank < bestRank
+                or (rank == bestRank and (far < bestD
+                    or (far == bestD and d.questID < pool[best].questID))) then
+                best, bestRank, bestD = i, rank, far
+            end
+        end
+        local d = table.remove(pool, best)
+        out[#out + 1] = {
+            questID = d.questID, title = d.title, mapID = d.mapID, x = d.x, y = d.y,
+            expiresAt = d.expiresAt, gold = 0, forUnlock = true,
+        }
+        cur = d
+        need = need - 1
+    end
+    for i = sa, #quests do out[#out + 1] = quests[i] end
+    return out, need
+end
+
 -- This character's quests up to the next switch, in plan (walking) order:
 -- { zones = { {zone, mapID, quests = { plan quest rows }} }, count,
 --   switch = SwitchAdvice once they're done (nil: none due), now = advice
---   right now when the route is empty (switch first) }
+--   right now when the route is empty (switch first), missing = how many of
+--   the extra quests a locked Special Assignment needs aren't known }
+-- extra (optional): { doable, prefer, from, hidden } for WithUnlockQuests.
 -- Urgent quests come first. If another alt has urgent work, the route ends
 -- after this alt's urgent quests (or earlier, where an early switch would
 -- start); otherwise it carries on into this alt's regular steps.
-function Planner.RouteFor(plan, charKey, now)
+function Planner.RouteFor(plan, charKey, now, extra)
     local mine = Planner.UrgentFor(plan, charKey)
     local take, cut = {}, #mine
     -- first point where SwitchAdvice would say "switch now"
@@ -524,7 +602,7 @@ function Planner.RouteFor(plan, charKey, now)
                             if (all or take[q.questID]) and not seen[q.questID] then
                                 seen[q.questID] = true
                                 if not z then
-                                    z = { zone = b.zone, mapID = b.mapID, quests = {} }
+                                    z = { zone = b.zone, zoneKey = b.zoneKey, mapID = b.mapID, quests = {} }
                                     route.zones[#route.zones + 1] = z
                                 end
                                 z.quests[#z.quests + 1] = q
@@ -538,6 +616,20 @@ function Planner.RouteFor(plan, charKey, now)
     end
     scan(plan and plan.urgent and plan.urgent.steps, false)
     if regular then scan(plan and plan.steps, true) end
+    route.missing = 0
+    if extra then
+        for _, z in ipairs(route.zones) do
+            local before = #z.quests
+            local missing
+            z.quests, missing = Planner.WithUnlockQuests(z.quests, z.zoneKey, extra.doable, {
+                now = now, planned = Planner.PlannedFor(plan, charKey),
+                prefer = extra.prefer, from = extra.from, hidden = extra.hidden,
+                dist = extra.dist,
+            })
+            route.count = route.count + #z.quests - before
+            route.missing = route.missing + missing
+        end
+    end
     if route.count == 0 then route.now = Planner.SwitchAdvice(plan, charKey, now) end
     return route
 end
@@ -1378,6 +1470,7 @@ function Planner.Build(db, now, charKey)
 
         step.bundles[#step.bundles + 1] = {
             zone = b.zone,
+            zoneKey = b.zoneKey,
             mapID = b.mapID,
             minutes = b.minutes,
             gold = b.gold,

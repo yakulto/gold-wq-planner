@@ -491,5 +491,19 @@ do
     world.onMap[MAP] = { 1, 2 }
 end
 
+-- 13. non-gold world quests are kept for the Route (not stored as gold ones)
+do
+    world.money[70] = 0; world.title[71] = "Lair: Boss"; world.tag[72] = { worldQuestType = 4 }
+    world.onMap[MAP] = { 1, 70, 71, 72 }
+    Scan("manual")
+    local d = ns.Scanner.doable
+    check(d[70] and d[70].zoneKey == "Voidstorm" and not db.quests[70], "non-gold quest kept, not stored")
+    check(d[1], "gold ones too")
+    check(not d[71], "Lair quests don't count")
+    world.onMap[MAP] = { 1 }
+    Scan("manual")
+    check(not d[70], "dropped once it's off the map")
+end
+
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

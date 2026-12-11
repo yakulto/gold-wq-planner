@@ -1546,10 +1546,13 @@ end
 do
     local rns = { Planner = P, now = function() return NOW end, RegisterCallback = function() end }
     local oldMap = C_Map
-    C_Map = {
-        GetBestMapForUnit = function() return 1 end,
-        GetPlayerMapPosition = function() return { GetXY = function() return 0.1, 0.1 end } end,
-    }
+    -- map 2 is the same area at half the scale
+    C_Map = { GetWorldPosFromMapPos = function(m, v)
+        local f = m == 2 and 2000 or 1000
+        return 0, { GetXY = function() return v.x * f, v.y * f end }
+    end }
+    CreateVector2D = function(x, y) return { x = x, y = y } end
+    UnitPosition = function() return 100, 100, 0, 0 end
     assert(loadfile(base .. "/../Route.lua"))("GoldWQPlanner", rns)
     local function q(id, x, hours, special)
         return { questID = id, mapID = 1, x = x, y = x, expiresAt = NOW + hours * H, special = special }
@@ -1558,7 +1561,57 @@ do
     local ids = {}
     for _, e in ipairs(out) do ids[#ids + 1] = e.questID end
     eq(table.concat(ids, ","), "3,1,2,4", "route order")
+    local m2 = q(5, 0.06, 10); m2.mapID = 2
+    out = rns.Route._FromPlayer({ q(1, 0.5, 10), m2 })
+    eq(out[1].questID, 5, "positions on different maps compared in yards")
+    CreateVector2D, UnitPosition = nil, nil
     C_Map = oldMap
+end
+
+-- Route: a locked Special Assignment's extra (non-gold) quests come before it
+do
+    local db = newDB()
+    local c = addChar(db, "A-R")
+    addQuest(db, -5, { gold = 0, zone = "Z" }).special = true
+    db.quests[-5].x, db.quests[-5].y = 0.5, 0.5
+    c.saNeed = { [-5] = 2 }
+    local function d(id, x, o)
+        o = o or {}
+        return { questID = id, title = "D" .. id, mapID = 1, x = x, y = 0.5,
+                 zoneKey = o.zone or "Z", expiresAt = NOW + (o.left or 9000), elite = o.elite }
+    end
+    local doable = { [11] = d(11, 0.1), [12] = d(12, 0.2), [13] = d(13, 0.9),
+        [14] = d(14, 0.11, { elite = true }), [15] = d(15, 0.12, { zone = "Other" }),
+        [16] = d(16, 0.13, { left = 60 }), [17] = d(17, 0.14) }
+    local function ids(extra)
+        local r = P.RouteFor(P.Build(db, NOW, "A-R"), "A-R", NOW, extra)
+        local t = {}
+        for _, z in ipairs(r.zones) do for _, q in ipairs(z.quests) do t[#t + 1] = q.questID end end
+        return table.concat(t, ","), r
+    end
+    local here = { mapID = 1, x = 0.0, y = 0.5 }
+    local s, r = ids({ doable = doable, from = here, hidden = { [17] = true } })
+    eq(s, "11,12,-5", "two nearest quests of the zone, then the Special Assignment")
+    eq(r.count, 3, "they count"); eq(r.missing, 0, "none missing")
+    s = ids({ doable = doable, from = here, hidden = { [17] = true }, prefer = { [13] = true } })
+    eq(s, "13,12,-5", "keeps going to the one picked before")
+    db.quests[-5].x = 0.95
+    s = ids({ doable = doable, from = { mapID = 9, x = 0.1, y = 0.5 } })
+    eq(s, "13,12,-5", "from another zone: nearest to the Special Assignment")
+    db.quests[-5].x = 0.5
+    s, r = ids({ doable = { [11] = doable[11], [14] = doable[14] }, from = here })
+    eq(s, "11,-5", "never an elite"); eq(r.missing, 1, "one missing instead")
+    s, r = ids({ doable = { [11] = doable[11] }, from = here })
+    eq(s, "11,-5", "not enough known"); eq(r.missing, 1, "says one is missing")
+    -- a gold quest in the zone already covers one
+    addQuest(db, 1, { gold = 100, zone = "Z" })
+    db.quests[1].x, db.quests[1].y = 0.8, 0.5
+    doable[1] = d(1, 0.8)
+    s = ids({ doable = doable, from = here })
+    eq(s, "1,13,-5", "the gold quest counts; one more, near it")
+    c.saNeed[-5] = 0
+    s = ids({ doable = doable, from = here })
+    eq(s, "1,-5", "unlocked: no extras")
 end
 
 print(string.format("%d passed, %d failed", passed, failed))
