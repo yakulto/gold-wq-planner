@@ -251,10 +251,11 @@ local function NoteDoable(entry, now, mapID)
     doable[id] = nil
     if not api.IsWorldQuest(id) or api.IsCompleted(id) then return end
     local special, flags, title = Inspect(entry)
-    -- world bosses and "Lair:" quests don't count toward an unlock; the rest
-    -- here take other things than flying over and doing it
+    -- world bosses, "Lair:" and "Prey:" quests don't count toward an unlock;
+    -- the rest here take other things than flying over and doing it
     if special or flags.worldBoss or flags.pvp or flags.petBattle or flags.profession
-        or flags.dungeon or (type(title) == "string" and title:sub(1, 5) == "Lair:") then
+        or flags.dungeon or (type(title) == "string"
+            and (title:sub(1, 5) == "Lair:" or title:sub(1, 5) == "Prey:")) then
         return
     end
     local known = ns.db.quests[id]
@@ -993,7 +994,7 @@ end
 -- Events
 ---------------------------------------------------------------------------
 -- A world quest turned in counts toward its zone's Special Assignment
--- unlock (world bosses don't): lower this character's count right away,
+-- unlock (world bosses, Lair and Prey quests don't): lower this character's count right away,
 -- then rescan shortly to read the real count from the map tooltip.
 -- Works for any world quest, gold or not. Returns true if a count changed.
 local function CountTowardUnlock(char, questID)
@@ -1003,7 +1004,7 @@ local function CountTowardUnlock(char, questID)
     local wt = info and info.worldQuestType
     local title = api.GetQuestTitle(questID)
     if wt == TAG.WorldBoss or (info and info.tagID == TAG.WorldBoss)
-        or (type(title) == "string" and title:sub(1, 5) == "Lair:") then
+        or (type(title) == "string" and (title:sub(1, 5) == "Lair:" or title:sub(1, 5) == "Prey:")) then
         return false
     end
     local mapID = api.GetQuestZoneID(questID)

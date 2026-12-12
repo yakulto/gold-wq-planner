@@ -961,6 +961,11 @@ do
     db.chars["A-R"].saNeed = { [-8927] = 1 }
     eq(saRowOf(P.Build(db, NOW)).unlockNeed, 1, "outdoor world boss doesn't cover it either")
 
+    -- nor does this character's own Prey hunt
+    addQuest(db, 92150, { gold = 300, mapID = 2512, zone = "The Coiled Isle",
+                          title = "Prey: Concealed Threat" }).owners = { ["A-R"] = true }
+    eq(saRowOf(P.Build(db, NOW)).unlockNeed, 1, "Prey quest in the run doesn't cover it")
+
     -- a normal world quest in the run does count
     addQuest(db, 92200, { gold = 200, mapID = 2512, zone = "The Coiled Isle", title = "Normal Quest" })
     eq(saRowOf(P.Build(db, NOW)).unlockNeed, nil, "normal world quest in the run covers it")

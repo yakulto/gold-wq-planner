@@ -338,6 +338,9 @@ do
     check(not CT(c, 778) and c.saNeed[-9001] == 2, "world boss doesn't count")
     world.title[779] = "Lair: Someone"
     check(not CT(c, 779) and c.saNeed[-9001] == 2, "Lair quest doesn't count")
+    world.title[781] = "Prey: Concealed Threat"
+    check(not CT(c, 781) and c.saNeed[-9001] == 2, "Prey quest doesn't count")
+    world.title[781] = nil
     c.saNeed[-9001] = 0
     check(not CT(c, 780) and c.saNeed[-9001] == 0, "already unlocked: stays 0")
     ns.api.GetQuestZoneID = realZone

@@ -149,6 +149,7 @@ local SA_PREFIX = "Special Assignment: "
 -- quests needed beyond the ones already in this run (e.g. the game says 1
 -- more, the run has a world boss there -> no note). The game's own count
 -- is in the tooltip (UnlockTip).
+local LOCK_ICON = "|TInterface\\LFGFrame\\UI-LFG-ICON-LOCK:0|t"
 local function UnlockNote(q)
     if q.special and q.unlockNeed then
         return string.format("  |cffff9933+%d to unlock|r", q.unlockNeed)
@@ -156,10 +157,11 @@ local function UnlockNote(q)
     return ""
 end
 
--- Compact form for narrow rows (Mini): just "+N"; the tooltip explains.
+-- Compact form for narrow rows (Mini): a lock and "+N", put in front of
+-- the title so a long one can't cut it off; the tooltip explains.
 local function UnlockNoteShort(q)
     if q.special and q.unlockNeed then
-        return string.format(" |cffff9933+%d|r", q.unlockNeed)
+        return string.format("%s|cffff9933+%d|r ", LOCK_ICON, q.unlockNeed)
     end
     return ""
 end
@@ -836,7 +838,9 @@ local function UpdatePlanRow(r, d)
         end
     else
         local q = d.quest
-        local title = DisplayTitle(q) .. UnlockNote(q)
+        -- a lock in front of a Special Assignment that's still locked
+        local title = (q.special and q.unlockNeed and LOCK_ICON .. " " or "")
+            .. DisplayTitle(q) .. UnlockNote(q)
         if q.subzone then
             title = title .. "  |cffaaaaaa" .. DOT .. " " .. q.subzone .. "|r"
         end

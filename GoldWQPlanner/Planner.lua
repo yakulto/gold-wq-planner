@@ -1117,7 +1117,8 @@ end
 Planner.IsLair = IsLair
 
 local function CountsTowardUnlock(q)
-    return not (q.worldBoss or IsLair(q))
+    -- Prey hunts don't count either
+    return not (q.worldBoss or IsLair(q) or Planner.IsPrey(q))
 end
 Planner.CountsTowardUnlock = CountsTowardUnlock
 
