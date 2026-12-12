@@ -323,6 +323,12 @@ local function ProcessEntry(entry, now, mapID)
         q.worldBoss = flags.worldBoss or nil
         q.special = special or nil
         q.title = title or q.title or ("Quest " .. id)
+        -- a Prey hunt's quest belongs to the character hunting it
+        if type(q.title) == "string" and q.title:sub(1, 5) == "Prey:" and ns.charKey then
+            q.prey = true
+            q.owners = q.owners or {}
+            q.owners[ns.charKey] = true
+        end
         if special then LearnSAID(q.title, id) end
         q.mapID = api.GetQuestZoneID(id) or entry.mapID or mapID
         q.wpMapID = mapID -- x/y are relative to the map we queried

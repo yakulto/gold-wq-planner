@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- **Prey quests** ("Prey: ...", your own hunt) were planned for every alt. They're now only planned for the character that saw them.
 - **Route to a locked Special Assignment** went straight to its icon. It now stops at the world quests needed to unlock it first, including ones without gold (also when clicking a zone row).
 - **Unreachable quests**: another alt's quest that would expire before you could log in, fly there and finish it no longer triggers a switch or appears in the plan. The "does the trip fit" check for an early switch counts only the quests at risk.
 - The character you're playing is no longer charged a login out of **Time today**. A time picked shortly before the daily reset now holds across it. "12:30" typed late in the evening means just after midnight.

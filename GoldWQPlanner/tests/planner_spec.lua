@@ -1614,5 +1614,18 @@ do
     eq(s, "1,-5", "unlocked: no extras")
 end
 
+-- a Prey quest is only for the character hunting it
+do
+    local db = newDB()
+    addChar(db, "A-R"); addChar(db, "B-R")
+    addQuest(db, 1, { title = "Prey: Concealed Threat" }).owners = { ["A-R"] = true }
+    addQuest(db, 2, { title = "Prey: Old Record" }) -- saved before owners were kept
+    local plan = P.Build(db, NOW)
+    local a, b = questIds(stepFor(plan, "A-R")), questIds(stepFor(plan, "B-R") or { bundles = {} })
+    check(a[1] and not b[1], "only the hunter gets it")
+    check(not a[2] and not b[2], "unknown owner: nobody")
+    eq(select(2, P.Remaining(db, NOW, "B-R")), 0, "nothing left for B")
+end
+
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

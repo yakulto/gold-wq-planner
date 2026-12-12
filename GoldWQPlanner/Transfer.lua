@@ -279,7 +279,7 @@ local function Sanitize(data)
     local out = {}
     if type(data) ~= "table" then return out end
     out.chars = CleanRecords(data.chars, "string", CHAR_TYPES, CHAR_MAPS, CHAR_FLAT)
-    out.quests = CleanRecords(data.quests, "any", QUEST_TYPES)
+    out.quests = CleanRecords(data.quests, "any", QUEST_TYPES, { owners = "boolean" })
     if type(data.timing) == "table" then
         local T, I = {}, data.timing
         for _, k in ipairs({ "overall", "gap", "zone", "login" }) do

@@ -817,13 +817,22 @@ local function IsDone(char, questID)
     return IsCompleted(char, questID) or IsLocked(char, questID)
 end
 
+-- Prey hunts ("Prey: ..."): personal quests, only for the hunting character.
+function Planner.IsPrey(q)
+    return q ~= nil and (q.prey or (type(q.title) == "string" and q.title:sub(1, 5) == "Prey:")) and true or false
+end
+
 -- What this quest pays this alt (copper), or nil if it isn't a gold quest
 -- for it. Max-level alts all get the shared (max-level) gold. Rewards
 -- differ below max level, so a low-level alt uses what its own scan saw
 -- (char.rewards); a quest it hasn't scanned isn't planned for it.
 -- Special Assignments are planned for their cache either way.
-function Planner.GoldFor(char, id, q, minCopper)
+function Planner.GoldFor(char, id, q, minCopper, charKey)
     minCopper = minCopper or 0
+    -- a Prey quest only for the characters that saw it (their own hunt)
+    if Planner.IsPrey(q) and not (charKey and type(q.owners) == "table" and q.owners[charKey]) then
+        return nil
+    end
     if IsMax(char) then
         if q.special then return q.gold or 0 end
         local g = q.gold or 0
@@ -845,7 +854,7 @@ function Planner.Remaining(db, now, charKey)
     local minCopper = (GetSettings(db).minGold or 0) * 10000
     local gold, n = 0, 0
     for _, c in ipairs(Planner.Candidates(db, now)) do
-        local g = GoldFor(char, c.id, c.q, minCopper)
+        local g = GoldFor(char, c.id, c.q, minCopper, charKey)
         if g and not IsDone(char, c.id) then
             gold = gold + g
             n = n + 1
@@ -1215,7 +1224,7 @@ function Planner.Build(db, now, charKey)
         local byZone = {}
         for _, c in ipairs(cands) do
             -- this alt's reward (low-level alts: their own scan's)
-            local gold = GoldFor(alt.char, c.id, c.q, minCopper)
+            local gold = GoldFor(alt.char, c.id, c.q, minCopper, alt.key)
             local q = c.q
             local mins, src, gapMins
             if gold then mins, src, gapMins = Planner.QuestMinutes(db, alt.key, c.id, s) end

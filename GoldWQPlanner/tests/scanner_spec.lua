@@ -505,5 +505,16 @@ do
     check(not d[70], "dropped once it's off the map")
 end
 
+-- 14. a Prey quest belongs to the character that saw it
+do
+    world.title[80] = "Prey: Concealed Threat"
+    world.onMap[MAP] = { 1, 80 }
+    ns.charKey = "P-R"
+    Scan("manual")
+    check(db.quests[80] and db.quests[80].prey and db.quests[80].owners["P-R"], "Prey quest owned by its hunter")
+    ns.charKey = nil
+    world.onMap[MAP] = { 1 }
+end
+
 print(string.format("%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)
